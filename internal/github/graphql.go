@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,34 +33,136 @@ func (p pageInfo) next(previous string) (*string, error) {
 	return &p.EndCursor, nil
 }
 
-func (c *Client) graphQL(ctx context.Context, query string, variables map[string]any, result any) error {
+type graphQLError struct {
+	Type       string
+	Message    string
+	Path       json.RawMessage
+	Extensions json.RawMessage
+}
+
+func (c *Client) graphQL(ctx context.Context, operation, query string, variables map[string]any, result any) error {
+	payload := map[string]any{"query": query, "variables": variables}
+	data, headers, err := c.request(ctx, http.MethodPost, "/graphql", jsonMediaType, payload, maxResponseBytes)
+	// GitHub can echo mutation inputs in validation messages.
+	_, hasBody := variables["body"]
+	if err != nil {
+		requestErr := fmt.Errorf("GitHub GraphQL %s%s: %w", operation, graphQLRequestDetails(headers), err)
+		var failure struct {
+			Errors  json.RawMessage
+			Message json.RawMessage
+		}
+		if len(data) > 0 && json.Unmarshal(data, &failure) == nil {
+			var message string
+			var operationErrors []graphQLError
+			_ = json.Unmarshal(failure.Message, &message)
+			_ = json.Unmarshal(failure.Errors, &operationErrors)
+			details := c.graphQLErrorDetails(message, operationErrors, !hasBody)
+			if details != "" {
+				return fmt.Errorf("%w: %s", requestErr, details)
+			}
+		}
+		return requestErr
+	}
 	var response struct {
 		Data   json.RawMessage
-		Errors []struct {
-			Type    string
-			Message string
+		Errors []graphQLError
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return fmt.Errorf("decode GitHub GraphQL %s response%s: %w", operation, graphQLRequestDetails(headers), err)
+	}
+	if len(response.Errors) > 0 || len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
+		details := c.graphQLErrorDetails("", response.Errors, !hasBody)
+		if details == "" {
+			details = "response contained no data"
 		}
-	}
-	payload := map[string]any{"query": query, "variables": variables}
-	if err := c.json(ctx, http.MethodPost, "/graphql", payload, &response); err != nil {
-		return err
-	}
-	for _, failure := range response.Errors {
-		if failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
-			c.pause(nil)
-			return ErrRateLimited
+		for _, failure := range response.Errors {
+			if failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
+				c.pause(nil)
+				return fmt.Errorf("GitHub GraphQL %s%s: %s: %w", operation, graphQLRequestDetails(headers), details, ErrRateLimited)
+			}
 		}
-	}
-	if len(response.Errors) > 0 || len(response.Data) == 0 {
-		return errors.New("GitHub GraphQL operation was rejected")
+		return fmt.Errorf("GitHub GraphQL %s rejected%s: %s", operation, graphQLRequestDetails(headers), details)
 	}
 	if result == nil {
 		return nil
 	}
 	if err := json.Unmarshal(response.Data, result); err != nil {
-		return fmt.Errorf("decode GitHub GraphQL data: %w", err)
+		return fmt.Errorf("decode GitHub GraphQL %s data%s: %w", operation, graphQLRequestDetails(headers), err)
 	}
 	return nil
+}
+
+func graphQLRequestDetails(headers http.Header) string {
+	var fields []string
+	for _, header := range []struct{ name, label string }{
+		{"X-GitHub-Request-Id", "request_id"},
+		{"X-RateLimit-Remaining", "rate_limit_remaining"},
+		{"X-RateLimit-Reset", "rate_limit_reset"},
+		{"Retry-After", "retry_after"},
+	} {
+		if value := headers.Get(header.name); value != "" {
+			fields = append(fields, header.label+"="+strconv.Quote(value))
+		}
+	}
+	if len(fields) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(fields, ", ") + ")"
+}
+
+func (c *Client) graphQLErrorDetails(message string, failures []graphQLError, includeMessage bool) string {
+	const maxErrors = 3
+	details := make([]string, 0, min(len(failures), maxErrors)+2)
+	if message != "" {
+		details = append(details, "message="+strconv.Quote(c.graphQLLogMessage(message, includeMessage)))
+	}
+	for _, failure := range failures[:min(len(failures), maxErrors)] {
+		details = append(details, fmt.Sprintf("type=%q code=%q path=%q message=%q",
+			c.graphQLLogValue(failure.Type), c.graphQLLogValue(graphQLErrorCode(failure.Extensions)),
+			c.graphQLLogValue(string(failure.Path)), c.graphQLLogMessage(failure.Message, includeMessage)))
+	}
+	if omitted := len(failures) - maxErrors; omitted > 0 {
+		details = append(details, fmt.Sprintf("%d more errors", omitted))
+	}
+	return strings.Join(details, "; ")
+}
+
+func graphQLErrorCode(rawExtensions json.RawMessage) string {
+	var extensions struct{ Code json.RawMessage }
+	if json.Unmarshal(rawExtensions, &extensions) != nil || len(extensions.Code) == 0 {
+		return ""
+	}
+	raw := extensions.Code
+	if raw[0] == '"' {
+		var code string
+		_ = json.Unmarshal(raw, &code) // The outer JSON decoder already validated the string.
+		return code
+	}
+	if raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9' {
+		return string(raw)
+	}
+	return ""
+}
+
+func (c *Client) graphQLLogMessage(message string, includeMessage bool) string {
+	if !includeMessage && message != "" {
+		return "[omitted for mutation with comment body]"
+	}
+	return c.graphQLLogValue(message)
+}
+
+func (c *Client) graphQLLogValue(value string) string {
+	if c.token != "" {
+		value = strings.ReplaceAll(value, c.token, "[redacted]")
+	}
+	value = strings.Join(strings.Fields(value), " ")
+	const maxBytes = 512
+	for offset := range value {
+		if offset >= maxBytes {
+			return value[:offset] + "…"
+		}
+	}
+	return value
 }
 
 const discoveryQuery = `query($owner: String!, $repo: String!, $login: String!, $cursor: String) {
@@ -102,10 +205,10 @@ func (c *Client) ListPullRequestsForReview(ctx context.Context, reviewerID int64
 					}]
 				}
 			}
-			if err := c.graphQL(ctx, discoveryQuery, map[string]any{
+			if err := c.graphQL(ctx, "list open pull requests", discoveryQuery, map[string]any{
 				"owner": owner, "repo": repo, "login": c.viewer.Username, "cursor": cursor,
 			}, &result); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("discover review requests in %s: %w", repository.FullName, err)
 			}
 			if result.Repository.DatabaseID != repository.ID {
 				return nil, errors.New("GitHub repository identity changed")
@@ -231,7 +334,7 @@ func (c *Client) ListPullRequestDiscussions(ctx context.Context, repositoryID, n
 				PullRequest *struct{ ReviewThreads connection[graphThread] }
 			}
 		}
-		if err := c.graphQL(ctx, threadListQuery, map[string]any{
+		if err := c.graphQL(ctx, "list review threads", threadListQuery, map[string]any{
 			"owner": owner, "repo": repo, "number": number, "cursor": cursor,
 		}, &result); err != nil {
 			return nil, err
@@ -291,7 +394,7 @@ func (c *Client) discussion(ctx context.Context, thread graphThread) (Discussion
 		var result struct {
 			Node *struct{ Comments connection[graphComment] }
 		}
-		if err := c.graphQL(ctx, threadCommentsQuery, map[string]any{"id": thread.ID, "cursor": cursor}, &result); err != nil {
+		if err := c.graphQL(ctx, "list review thread comments", threadCommentsQuery, map[string]any{"id": thread.ID, "cursor": cursor}, &result); err != nil {
 			return Discussion{}, err
 		}
 		if result.Node == nil {
@@ -307,7 +410,7 @@ func (c *Client) AddReviewReply(ctx context.Context, threadID, reviewNodeID, bod
 	    comment { id }
 	  }
 	}`
-	return c.graphQL(ctx, mutation, map[string]any{"thread": threadID, "review": reviewNodeID, "body": body}, nil)
+	return c.graphQL(ctx, "add review thread reply", mutation, map[string]any{"thread": threadID, "review": reviewNodeID, "body": body}, nil)
 }
 
 func (c *Client) SetReviewThreadResolved(ctx context.Context, threadID string, resolved bool) error {
@@ -316,5 +419,5 @@ func (c *Client) SetReviewThreadResolved(ctx context.Context, threadID string, r
 		mutation = "resolveReviewThread"
 	}
 	query := "mutation($id: ID!) {" + mutation + "(input: {threadId: $id}) { thread { id } }}"
-	return c.graphQL(ctx, query, map[string]any{"id": threadID}, nil)
+	return c.graphQL(ctx, mutation, query, map[string]any{"id": threadID}, nil)
 }

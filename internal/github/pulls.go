@@ -200,7 +200,7 @@ func (c *Client) GetDiff(ctx context.Context, repositoryID, number int64, refs D
 }
 
 func (c *Client) readDiff(ctx context.Context, repository Repository, pull pullResponse) (Diff, error) {
-	body, err := c.request(ctx, http.MethodGet, pullPath(repository, pull.Number), diffMediaType, nil, maxDiffBytes)
+	body, _, err := c.request(ctx, http.MethodGet, pullPath(repository, pull.Number), diffMediaType, nil, maxDiffBytes)
 	if errors.Is(err, errResponseTooLarge) {
 		return Diff{}, errInvalidDiff
 	}
