@@ -142,21 +142,21 @@ func (c *Client) repository(id int64) (Repository, error) {
 	return Repository{}, ErrRepositoryOutsideScope
 }
 
-func (c *Client) request(ctx context.Context, method, path, media string, payload any, limit int64) ([]byte, error) {
+func (c *Client) request(ctx context.Context, method, path, media string, payload any, limit int64) ([]byte, http.Header, error) {
 	if deadline := c.retryAt.Load(); time.Now().Unix() < deadline {
-		return nil, ErrRateLimited
+		return nil, nil, ErrRateLimited
 	}
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		body = bytes.NewReader(encoded)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.origin+path, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	request.Header.Set("Accept", media)
 	request.Header.Set("X-GitHub-Api-Version", apiVersion)
@@ -167,7 +167,7 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	readLimit := limit
@@ -176,20 +176,20 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, readLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, response.Header, err
 	}
 	switch {
 	case response.StatusCode == http.StatusTooManyRequests,
 		response.StatusCode == http.StatusForbidden && (response.Header.Get("X-RateLimit-Remaining") == "0" ||
 			response.Header.Get("Retry-After") != "" || bytes.Contains(data, []byte("secondary rate limit"))):
 		c.pause(response.Header)
-		return nil, ErrRateLimited
+		return nil, response.Header, ErrRateLimited
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return nil, &responseError{status: response.StatusCode, path: request.URL.Path}
+		return nil, response.Header, &responseError{status: response.StatusCode, path: request.URL.Path}
 	case int64(len(data)) > limit:
-		return nil, errResponseTooLarge
+		return nil, response.Header, errResponseTooLarge
 	default:
-		return data, nil
+		return data, response.Header, nil
 	}
 }
 
@@ -212,7 +212,7 @@ func (c *Client) pause(headers http.Header) {
 }
 
 func (c *Client) json(ctx context.Context, method, path string, payload, result any) error {
-	data, err := c.request(ctx, method, path, jsonMediaType, payload, maxResponseBytes)
+	data, _, err := c.request(ctx, method, path, jsonMediaType, payload, maxResponseBytes)
 	if err != nil || result == nil {
 		return err
 	}

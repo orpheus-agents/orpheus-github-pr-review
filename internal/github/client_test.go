@@ -131,6 +131,61 @@ func TestSubmitReviewUsesNativeCommentReview(t *testing.T) {
 	require.NoError(t, client.SubmitReview(context.Background(), 12, 23, 11, "finished"))
 }
 
+func TestDiscoveryReportsGraphQLFailureWithRepositoryAndRequestDetails(t *testing.T) {
+	t.Parallel()
+
+	const token = "mock-sensitive-bearer"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /user/repos", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":12,"full_name":"org/repo","clone_url":"https://github.com/org/repo.git","permissions":{"push":true}}]`))
+	})
+	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-GitHub-Request-Id", "ABC:123")
+		w.Header().Set("X-RateLimit-Remaining", "41")
+		w.Header().Set("X-RateLimit-Reset", "1796050800")
+		_, _ = w.Write([]byte(`{"data":{"repository":{"databaseId":12}},"errors":[
+			{"type":"FORBIDDEN","message":"Could not resolve review requests using ` + token + `",
+			"path":["repository","pullRequests","nodes",0,"reviewRequests"],"extensions":{"code":"INSUFFICIENT_SCOPES"}}
+		]}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := &Client{http: server.Client(), origin: server.URL, token: token, viewer: User{ID: 17, Username: "reviewer"}}
+
+	pulls, err := client.ListPullRequestsForReview(t.Context(), 17)
+	require.Nil(t, pulls)
+	require.ErrorContains(t, err, "discover review requests in org/repo")
+	require.ErrorContains(t, err, "GitHub GraphQL list open pull requests")
+	require.ErrorContains(t, err, `request_id="ABC:123"`)
+	require.ErrorContains(t, err, `rate_limit_remaining="41"`)
+	require.ErrorContains(t, err, `rate_limit_reset="1796050800"`)
+	require.ErrorContains(t, err, `type="FORBIDDEN" code="INSUFFICIENT_SCOPES"`)
+	require.ErrorContains(t, err, "Could not resolve review requests using [redacted]")
+	require.ErrorContains(t, err, "reviewRequests")
+	require.NotContains(t, err.Error(), token)
+}
+
+func TestGraphQLReplyKeepsRateLimitAndOmitsReflectedComment(t *testing.T) {
+	t.Parallel()
+
+	const body = "confidential review comment"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-GitHub-Request-Id", "ABC:456")
+		w.Header().Set("Retry-After", "60")
+		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"Variable body rejected: ` + body + `"}]}`))
+	}))
+	defer server.Close()
+	client := &Client{http: server.Client(), origin: server.URL}
+
+	err := client.AddReviewReply(t.Context(), "thread-id", "review-id", body)
+	require.ErrorIs(t, err, ErrRateLimited)
+	require.ErrorContains(t, err, "add review thread reply")
+	require.ErrorContains(t, err, `request_id="ABC:456"`)
+	require.ErrorContains(t, err, `retry_after="60"`)
+	require.ErrorContains(t, err, `type="RATE_LIMITED"`)
+	require.NotContains(t, err.Error(), body)
+}
+
 func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testing.T) {
 	t.Parallel()
 
