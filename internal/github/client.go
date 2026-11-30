@@ -183,9 +183,9 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 		response.StatusCode == http.StatusForbidden && (response.Header.Get("X-RateLimit-Remaining") == "0" ||
 			response.Header.Get("Retry-After") != "" || bytes.Contains(data, []byte("secondary rate limit"))):
 		c.pause(response.Header)
-		return nil, response.Header, ErrRateLimited
+		return data, response.Header, ErrRateLimited
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return nil, response.Header, &responseError{status: response.StatusCode, path: request.URL.Path}
+		return data, response.Header, &responseError{status: response.StatusCode, path: request.URL.Path}
 	case int64(len(data)) > limit:
 		return nil, response.Header, errResponseTooLarge
 	default:

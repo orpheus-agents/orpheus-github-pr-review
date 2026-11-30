@@ -38,27 +38,38 @@ type graphQLError struct {
 	Message    string
 	Path       json.RawMessage
 	Extensions struct {
-		Code string
+		Code json.RawMessage
 	}
 }
 
 func (c *Client) graphQL(ctx context.Context, operation, query string, variables map[string]any, result any) error {
 	payload := map[string]any{"query": query, "variables": variables}
 	data, headers, err := c.request(ctx, http.MethodPost, "/graphql", jsonMediaType, payload, maxResponseBytes)
-	if err != nil {
-		return fmt.Errorf("GitHub GraphQL %s%s: %w", operation, graphQLRequestDetails(headers), err)
-	}
+	// GitHub can echo mutation inputs in validation messages.
+	_, hasBody := variables["body"]
 	var response struct {
-		Data   json.RawMessage
-		Errors []graphQLError
+		Data    json.RawMessage
+		Errors  []graphQLError
+		Message string
+	}
+	if err != nil {
+		requestErr := fmt.Errorf("GitHub GraphQL %s%s: %w", operation, graphQLRequestDetails(headers), err)
+		if len(data) > 0 && json.Unmarshal(data, &response) == nil {
+			details := c.graphQLErrorDetails(response.Message, response.Errors, !hasBody)
+			if details != "" {
+				return fmt.Errorf("%w: %s", requestErr, details)
+			}
+		}
+		return requestErr
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return fmt.Errorf("decode GitHub GraphQL %s response%s: %w", operation, graphQLRequestDetails(headers), err)
 	}
-	if len(response.Errors) > 0 {
-		// GitHub can echo mutation inputs in validation messages.
-		_, hasBody := variables["body"]
-		details := c.graphQLErrorDetails(response.Errors, !hasBody)
+	if len(response.Errors) > 0 || len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
+		details := c.graphQLErrorDetails(response.Message, response.Errors, !hasBody)
+		if details == "" {
+			details = "response contained no data"
+		}
 		for _, failure := range response.Errors {
 			if failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
 				c.pause(nil)
@@ -66,9 +77,6 @@ func (c *Client) graphQL(ctx context.Context, operation, query string, variables
 			}
 		}
 		return fmt.Errorf("GitHub GraphQL %s rejected%s: %s", operation, graphQLRequestDetails(headers), details)
-	}
-	if len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
-		return fmt.Errorf("GitHub GraphQL %s returned no data%s", operation, graphQLRequestDetails(headers))
 	}
 	if result == nil {
 		return nil
@@ -97,22 +105,43 @@ func graphQLRequestDetails(headers http.Header) string {
 	return " (" + strings.Join(fields, ", ") + ")"
 }
 
-func (c *Client) graphQLErrorDetails(failures []graphQLError, includeMessage bool) string {
+func (c *Client) graphQLErrorDetails(message string, failures []graphQLError, includeMessage bool) string {
 	const maxErrors = 3
-	details := make([]string, 0, min(len(failures), maxErrors)+1)
+	details := make([]string, 0, min(len(failures), maxErrors)+2)
+	if message != "" {
+		details = append(details, "message="+strconv.Quote(c.graphQLLogMessage(message, includeMessage)))
+	}
 	for _, failure := range failures[:min(len(failures), maxErrors)] {
-		message := failure.Message
-		if !includeMessage && message != "" {
-			message = "[omitted for mutation with comment body]"
-		}
 		details = append(details, fmt.Sprintf("type=%q code=%q path=%q message=%q",
-			c.graphQLLogValue(failure.Type), c.graphQLLogValue(failure.Extensions.Code),
-			c.graphQLLogValue(string(failure.Path)), c.graphQLLogValue(message)))
+			c.graphQLLogValue(failure.Type), c.graphQLLogValue(graphQLErrorCode(failure.Extensions.Code)),
+			c.graphQLLogValue(string(failure.Path)), c.graphQLLogMessage(failure.Message, includeMessage)))
 	}
 	if omitted := len(failures) - maxErrors; omitted > 0 {
 		details = append(details, fmt.Sprintf("%d more errors", omitted))
 	}
 	return strings.Join(details, "; ")
+}
+
+func graphQLErrorCode(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if raw[0] == '"' {
+		var code string
+		_ = json.Unmarshal(raw, &code) // The outer JSON decoder already validated the string.
+		return code
+	}
+	if raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9' {
+		return string(raw)
+	}
+	return ""
+}
+
+func (c *Client) graphQLLogMessage(message string, includeMessage bool) string {
+	if !includeMessage && message != "" {
+		return "[omitted for mutation with comment body]"
+	}
+	return c.graphQLLogValue(message)
 }
 
 func (c *Client) graphQLLogValue(value string) string {

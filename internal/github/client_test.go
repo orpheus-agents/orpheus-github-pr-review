@@ -172,7 +172,7 @@ func TestGraphQLReplyKeepsRateLimitAndOmitsReflectedComment(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-GitHub-Request-Id", "ABC:456")
 		w.Header().Set("Retry-After", "60")
-		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"Variable body rejected: ` + body + `"}]}`))
+		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"Variable body rejected: ` + body + `","extensions":{"code":429}}]}`))
 	}))
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL}
@@ -182,8 +182,28 @@ func TestGraphQLReplyKeepsRateLimitAndOmitsReflectedComment(t *testing.T) {
 	require.ErrorContains(t, err, "add review thread reply")
 	require.ErrorContains(t, err, `request_id="ABC:456"`)
 	require.ErrorContains(t, err, `retry_after="60"`)
-	require.ErrorContains(t, err, `type="RATE_LIMITED"`)
+	require.ErrorContains(t, err, `type="RATE_LIMITED" code="429"`)
+	require.Positive(t, client.retryAt.Load())
 	require.NotContains(t, err.Error(), body)
+}
+
+func TestGraphQLHTTPErrorIncludesGitHubReason(t *testing.T) {
+	t.Parallel()
+
+	const message = "You have exceeded a secondary rate limit"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-GitHub-Request-Id", "ABC:789")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"` + message + `"}`))
+	}))
+	defer server.Close()
+	client := &Client{http: server.Client(), origin: server.URL}
+
+	err := client.graphQL(t.Context(), "list open pull requests", discoveryQuery, nil, nil)
+	require.ErrorIs(t, err, ErrRateLimited)
+	require.ErrorContains(t, err, `request_id="ABC:789"`)
+	require.ErrorContains(t, err, message)
+	require.Positive(t, client.retryAt.Load())
 }
 
 func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testing.T) {
