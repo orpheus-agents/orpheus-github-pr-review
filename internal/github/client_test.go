@@ -76,7 +76,7 @@ func TestGetReviewInputBindsTimelineRequestToDiff(t *testing.T) {
 		]`))
 	})
 	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":{"repository":{"databaseId":12,"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`))
+		_, _ = w.Write([]byte(`{"data":{"repository":{"databaseId":12,"pullRequest":{"reviewThreads":{"nodes":[]}}}},"message":{"unrecognized":true}}`))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -172,7 +172,7 @@ func TestGraphQLReplyKeepsRateLimitAndOmitsReflectedComment(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-GitHub-Request-Id", "ABC:456")
 		w.Header().Set("Retry-After", "60")
-		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"Variable body rejected: ` + body + `","extensions":{"code":429}}]}`))
+		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"Variable body rejected: ` + body + `","extensions":{"code":429}}],"message":{"unrecognized":true}}`))
 	}))
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL}
@@ -194,7 +194,7 @@ func TestGraphQLHTTPErrorIncludesGitHubReason(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-GitHub-Request-Id", "ABC:789")
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"message":"` + message + `"}`))
+		_, _ = w.Write([]byte(`{"message":"` + message + `","errors":{"unrecognized":true}}`))
 	}))
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL}

@@ -37,9 +37,7 @@ type graphQLError struct {
 	Type       string
 	Message    string
 	Path       json.RawMessage
-	Extensions struct {
-		Code json.RawMessage
-	}
+	Extensions json.RawMessage
 }
 
 func (c *Client) graphQL(ctx context.Context, operation, query string, variables map[string]any, result any) error {
@@ -47,26 +45,33 @@ func (c *Client) graphQL(ctx context.Context, operation, query string, variables
 	data, headers, err := c.request(ctx, http.MethodPost, "/graphql", jsonMediaType, payload, maxResponseBytes)
 	// GitHub can echo mutation inputs in validation messages.
 	_, hasBody := variables["body"]
-	var response struct {
-		Data    json.RawMessage
-		Errors  []graphQLError
-		Message string
-	}
 	if err != nil {
 		requestErr := fmt.Errorf("GitHub GraphQL %s%s: %w", operation, graphQLRequestDetails(headers), err)
-		if len(data) > 0 && json.Unmarshal(data, &response) == nil {
-			details := c.graphQLErrorDetails(response.Message, response.Errors, !hasBody)
+		var failure struct {
+			Errors  json.RawMessage
+			Message json.RawMessage
+		}
+		if len(data) > 0 && json.Unmarshal(data, &failure) == nil {
+			var message string
+			var operationErrors []graphQLError
+			_ = json.Unmarshal(failure.Message, &message)
+			_ = json.Unmarshal(failure.Errors, &operationErrors)
+			details := c.graphQLErrorDetails(message, operationErrors, !hasBody)
 			if details != "" {
 				return fmt.Errorf("%w: %s", requestErr, details)
 			}
 		}
 		return requestErr
 	}
+	var response struct {
+		Data   json.RawMessage
+		Errors []graphQLError
+	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return fmt.Errorf("decode GitHub GraphQL %s response%s: %w", operation, graphQLRequestDetails(headers), err)
 	}
 	if len(response.Errors) > 0 || len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
-		details := c.graphQLErrorDetails(response.Message, response.Errors, !hasBody)
+		details := c.graphQLErrorDetails("", response.Errors, !hasBody)
 		if details == "" {
 			details = "response contained no data"
 		}
@@ -113,7 +118,7 @@ func (c *Client) graphQLErrorDetails(message string, failures []graphQLError, in
 	}
 	for _, failure := range failures[:min(len(failures), maxErrors)] {
 		details = append(details, fmt.Sprintf("type=%q code=%q path=%q message=%q",
-			c.graphQLLogValue(failure.Type), c.graphQLLogValue(graphQLErrorCode(failure.Extensions.Code)),
+			c.graphQLLogValue(failure.Type), c.graphQLLogValue(graphQLErrorCode(failure.Extensions)),
 			c.graphQLLogValue(string(failure.Path)), c.graphQLLogMessage(failure.Message, includeMessage)))
 	}
 	if omitted := len(failures) - maxErrors; omitted > 0 {
@@ -122,10 +127,12 @@ func (c *Client) graphQLErrorDetails(message string, failures []graphQLError, in
 	return strings.Join(details, "; ")
 }
 
-func graphQLErrorCode(raw json.RawMessage) string {
-	if len(raw) == 0 {
+func graphQLErrorCode(rawExtensions json.RawMessage) string {
+	var extensions struct{ Code json.RawMessage }
+	if json.Unmarshal(rawExtensions, &extensions) != nil || len(extensions.Code) == 0 {
 		return ""
 	}
+	raw := extensions.Code
 	if raw[0] == '"' {
 		var code string
 		_ = json.Unmarshal(raw, &code) // The outer JSON decoder already validated the string.
