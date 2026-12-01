@@ -18,22 +18,21 @@ type DiffRefs struct {
 }
 
 type PullRequest struct {
-	ID               int64
-	RepositoryID     int64
-	Number           int64
-	Title            string
-	Description      string
-	State            string
-	SourceBranch     string
-	TargetBranch     string
-	WebURL           string
-	Draft            bool
-	UpdatedAt        time.Time
-	Reviewers        []User
-	AssignmentID     int64
-	DiffProblem      bool
-	HasPendingReview bool
-	DiffRefs         DiffRefs
+	ID           int64
+	RepositoryID int64
+	Number       int64
+	Title        string
+	Description  string
+	State        string
+	SourceBranch string
+	TargetBranch string
+	WebURL       string
+	Draft        bool
+	UpdatedAt    time.Time
+	Reviewers    []User
+	AssignmentID int64
+	DiffProblem  bool
+	DiffRefs     DiffRefs
 }
 
 type Repository struct {

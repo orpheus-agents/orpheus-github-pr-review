@@ -17,6 +17,7 @@ import (
 
 type gitHubClientStub struct {
 	currentUserErr   error
+	repositoriesErr  error
 	listErr          error
 	pullRequests     []github.PullRequest
 	reviewInput      github.ReviewInput
@@ -44,6 +45,10 @@ func (s *gitHubClientStub) CurrentUser(context.Context) (github.User, error) {
 	}
 
 	return github.User{ID: 42, Username: "reviewer"}, nil
+}
+
+func (s *gitHubClientStub) RefreshRepositories(context.Context) error {
+	return s.repositoriesErr
 }
 
 func (s *gitHubClientStub) ListPullRequestsForReview(ctx context.Context, _ int64) ([]github.PullRequest, error) {
@@ -160,21 +165,43 @@ func TestWatcherPollFetchesAndPassesCompleteSnapshotToReconciler(t *testing.T) {
 	require.NotEmpty(t, inputSink.snapshots[0].Inputs[0].ReviewFingerprint)
 }
 
-func TestWatcherDoesNotSubmitPartialSnapshotWhenInputFetchFails(t *testing.T) {
+func TestWatcherPassesNoCandidatesWhenDiscoveryFails(t *testing.T) {
 	reviewer := github.User{ID: 42, Username: "reviewer"}
-	client := &gitHubClientStub{
-		pullRequests:   []github.PullRequest{{RepositoryID: 74, Number: 2989}},
-		reviewInputErr: errors.New("request failed"),
+	for _, test := range []struct {
+		name   string
+		client *gitHubClientStub
+	}{
+		{name: "search failed", client: &gitHubClientStub{listErr: github.ErrRateLimited}},
+		{name: "input fetch failed", client: &gitHubClientStub{
+			pullRequests:   []github.PullRequest{{RepositoryID: 74, Number: 2989}},
+			reviewInputErr: errors.New("request failed"),
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			inputSink := &reviewInputSinkStub{}
+			watcher := NewWatcher(zaptest.NewLogger(t), test.client, inputSink, WatcherConfig{
+				PollInterval: time.Hour,
+				GitHubHost:   "https://github.example.com",
+			})
+			watcher.poll(t.Context(), reviewer)
+			require.Equal(t, []review.Snapshot{{Reviewer: reviewer}}, inputSink.snapshots)
+		})
 	}
+}
+
+func TestWatcherDoesNotReconcileWithStaleRepositoryScope(t *testing.T) {
+	reviewer := github.User{ID: 42, Username: "reviewer"}
+	client := &gitHubClientStub{repositoriesErr: github.ErrRateLimited}
 	inputSink := &reviewInputSinkStub{}
 	watcher := NewWatcher(zaptest.NewLogger(t), client, inputSink, WatcherConfig{
 		PollInterval: time.Hour,
 		GitHubHost:   "https://github.example.com",
 	})
 
-	watcher.poll(context.Background(), reviewer)
+	watcher.poll(t.Context(), reviewer)
 
 	require.Empty(t, inputSink.snapshots)
+	require.Zero(t, client.listCalls)
 }
 
 func TestWatcherDefersFullQueueWithoutStoppingPoll(t *testing.T) {

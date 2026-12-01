@@ -120,6 +120,25 @@ func TestRemovedRequestCleansUpOwnedPendingReview(t *testing.T) {
 	require.Zero(t, client.submits)
 }
 
+func TestNewRequestClearsDraftForPreviousAssignment(t *testing.T) {
+	t.Parallel()
+
+	input, client := publicationFixture(t)
+	client.review = github.Review{ID: 101, NodeID: "pending", User: input.Reviewer,
+		State: "PENDING", Body: "Summary\n\n" + lifecycleMarker(input, "complete"), CommitID: "head"}
+	input.PullRequest.AssignmentID++
+	client.current = input.PullRequest
+	publisher := New(zap.NewNop(), client, github.Host, "")
+
+	done, err := publisher.Finalize(t.Context(), input)
+	require.NoError(t, err)
+	require.False(t, done)
+	require.Equal(t, 1, client.deletes)
+	require.NoError(t, publisher.PublishSkipped(t.Context(), input))
+	require.Equal(t, 1, client.creates)
+	require.Equal(t, 1, client.submits)
+}
+
 func TestInlineCommentsUseGitHubPathAndSide(t *testing.T) {
 	t.Parallel()
 	files, _, err := gitdiff.Parse(strings.NewReader(`diff --git a/old.go b/new.go

@@ -58,9 +58,14 @@ with the session so restarts publish the same outcome.
 ## Request a review
 
 Choose the technical user under **Reviewers** on an open pull request. You can also use
-`gh pr edit PR_NUMBER --repo OWNER/REPO --add-reviewer BOT_LOGIN`. The connector sees the
-personal request on the next poll and starts a single-run review when it has capacity.
+`gh pr edit PR_NUMBER --repo OWNER/REPO --add-reviewer BOT_LOGIN`. The connector searches for
+personal requests and verifies the assignment directly before starting a single-run review.
+GitHub Search can take time to reflect a new request.
 Granting repository access to the reviewer makes that repository eligible on a later poll.
+
+The connector checks active sessions directly, including when a request disappears from GitHub
+Search. If publication was interrupted after a session finished and the request was removed,
+the next request on that pull request triggers a check for the connector's previous draft.
 
 The result appears as a GitHub review with comments and optional inline findings. GitHub clears
 the request for the technical user when the review is submitted. Request review again to start a

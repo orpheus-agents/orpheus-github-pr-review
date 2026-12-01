@@ -21,9 +21,8 @@ type Input struct {
 	ReviewFingerprint string
 }
 
-// Snapshot is the complete set of review inputs observed by one successful
-// GitHub poll. An empty snapshot is meaningful: it means that no pull request
-// is currently assigned to the authenticated reviewer.
+// Snapshot contains verified review inputs and the reviewer whose active
+// sessions should be checked directly if absent from the inputs.
 type Snapshot struct {
 	Reviewer github.User
 	Inputs   []Input

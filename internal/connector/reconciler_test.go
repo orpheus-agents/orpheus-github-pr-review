@@ -79,9 +79,11 @@ type reviewPublisherStub struct {
 	finalized    bool
 	finalizeErr  error
 	discardCalls int
+	finalizedPR  review.Input
 }
 
-func (s *reviewPublisherStub) Finalize(context.Context, review.Input) (bool, error) {
+func (s *reviewPublisherStub) Finalize(_ context.Context, input review.Input) (bool, error) {
+	s.finalizedPR = input
 	return s.finalized, s.finalizeErr
 }
 
@@ -911,24 +913,27 @@ func TestReconcilerRecoversAndCancelsRunWhoseReviewerWasRemoved(t *testing.T) {
 	}
 	removed := input
 	removed.PullRequest.Reviewers = nil
+	removed.PullRequest.AssignmentID = 0
 	source := &gitHubReviewSourceStub{input: github.ReviewInput{
 		PullRequest: removed.PullRequest,
 		Repository:  removed.Repository,
 		Notes:       removed.Notes,
 	}}
 	core, logs := observer.New(zap.DebugLevel)
+	publisher := &reviewPublisherStub{}
 	reconciler := NewReconciler(
 		zap.New(core),
 		source,
 		client,
 		func(review.Input) (workflow.SessionContract, error) { return workflow.SessionContract{}, nil },
-		ReconcilerConfig{WorkerCount: 2, QueueCapacity: 2},
+		ReconcilerConfig{WorkerCount: 2, QueueCapacity: 2, Publisher: publisher},
 	)
 
 	reconciler.processSnapshot(context.Background(), reviewSnapshot())
 
 	require.Equal(t, 1, source.calls)
 	require.Equal(t, 1, client.cancelCalls)
+	require.Equal(t, input.PRKey, publisher.finalizedPR.PRKey)
 	require.Equal(t, 1, logs.FilterMessage("cancelled stale Orpheus review session").Len())
 }
 

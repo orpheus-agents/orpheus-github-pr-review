@@ -516,7 +516,7 @@ func (r *Reconciler) reconcileRecoveredSession(ctx context.Context, input review
 		if err := r.publisher.Discard(ctx, input); err != nil {
 			return publicationLifecycleError(err)
 		}
-	} else if r.publisher != nil && input.PullRequest.HasPendingReview {
+	} else if r.publisher != nil {
 		if _, err := r.publisher.Finalize(ctx, input); err != nil {
 			return publicationLifecycleError(err)
 		}
@@ -579,7 +579,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, input review.Input) error {
 }
 
 func (r *Reconciler) inspectCandidate(ctx context.Context, input review.Input) (bool, error) {
-	if r.publisher != nil && (input.PullRequest.HasPendingReview || input.PullRequest.AssignmentID > 0) {
+	if r.publisher != nil && input.PullRequest.AssignmentID > 0 {
 		finalized, err := r.publisher.Finalize(ctx, input)
 		if err != nil {
 			return false, publicationLifecycleError(err)
