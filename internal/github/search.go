@@ -17,10 +17,9 @@ func (c *Client) ListPullRequestsForReview(ctx context.Context, reviewerID int64
 	if reviewerID <= 0 || reviewerID != c.viewer.ID {
 		return nil, errors.New("invalid GitHub reviewer identity")
 	}
-	repositories, err := c.refreshRepositories(ctx)
-	if err != nil {
-		return nil, err
-	}
+	c.repositoryMu.RLock()
+	repositories := c.repositories
+	c.repositoryMu.RUnlock()
 	// Scope the search on GitHub so unrelated assignments do not fill its
 	// result window. Bound the group size to keep the request URL short.
 	const repositoriesPerSearch = 40

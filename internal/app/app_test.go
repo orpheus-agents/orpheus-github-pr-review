@@ -24,7 +24,6 @@ func TestNewRegistersIndependentWatcherAndReconcilerServices(t *testing.T) {
 	require.NoError(t, os.WriteFile(instructionsPath, []byte("---\nid: repository-review\nprofile: review-profile\nsandbox_template: review-sandbox\nservices: []\n---\n# Repository policy\n\nReview the pinned diff.\n"), 0o600))
 	application, err := New(config.Config{
 		WorkflowsDir:           filepath.Dir(instructionsPath),
-		PublicationStatePath:   filepath.Join(t.TempDir(), "publications.db"),
 		LogLevel:               "debug",
 		HTTPTimeout:            time.Second,
 		PollInterval:           time.Minute,

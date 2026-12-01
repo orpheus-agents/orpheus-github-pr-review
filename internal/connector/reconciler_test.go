@@ -79,12 +79,7 @@ type reviewPublisherStub struct {
 	finalized    bool
 	finalizeErr  error
 	discardCalls int
-	pending      []publication.ReviewRef
 	finalizedPR  review.Input
-}
-
-func (s *reviewPublisherStub) PendingReviews(int64) ([]publication.ReviewRef, error) {
-	return s.pending, nil
 }
 
 func (s *reviewPublisherStub) Finalize(_ context.Context, input review.Input) (bool, error) {
@@ -117,25 +112,6 @@ func (s *reviewPublisherStub) Publish(_ context.Context, input review.Input, bun
 func (s *gitHubReviewSourceStub) GetReviewInput(context.Context, int64, int64) (github.ReviewInput, error) {
 	s.calls++
 	return s.input, s.err
-}
-
-func TestReconcilerRecoversPublicationMissingFromSearch(t *testing.T) {
-	t.Parallel()
-
-	reviewer := github.User{ID: 17, Username: "reviewer"}
-	gitHub := &gitHubReviewSourceStub{input: github.ReviewInput{
-		Repository:  github.Repository{ID: 12, FullName: "org/repo"},
-		PullRequest: github.PullRequest{RepositoryID: 12, Number: 23, State: "open"},
-	}}
-	publisher := &reviewPublisherStub{pending: []publication.ReviewRef{{RepositoryID: 12, Number: 23}}}
-	client := &orpheusMock{}
-	reconciler := NewReconciler(zap.NewNop(), gitHub, client, nil, ReconcilerConfig{Publisher: publisher})
-
-	require.NoError(t, reconciler.reconcileSnapshot(t.Context(), review.Snapshot{Reviewer: reviewer}))
-	require.Equal(t, 1, gitHub.calls)
-	require.Equal(t, "github.com:12#23", publisher.finalizedPR.PRKey)
-	require.Zero(t, publisher.finalizedPR.PullRequest.AssignmentID)
-	require.Zero(t, client.createCalls)
 }
 
 func (s concurrentOrpheusStub) FindSessions(ctx context.Context, key orpheus.ReviewSessionKey) ([]orpheus.Session, error) {
@@ -937,24 +913,27 @@ func TestReconcilerRecoversAndCancelsRunWhoseReviewerWasRemoved(t *testing.T) {
 	}
 	removed := input
 	removed.PullRequest.Reviewers = nil
+	removed.PullRequest.AssignmentID = 0
 	source := &gitHubReviewSourceStub{input: github.ReviewInput{
 		PullRequest: removed.PullRequest,
 		Repository:  removed.Repository,
 		Notes:       removed.Notes,
 	}}
 	core, logs := observer.New(zap.DebugLevel)
+	publisher := &reviewPublisherStub{}
 	reconciler := NewReconciler(
 		zap.New(core),
 		source,
 		client,
 		func(review.Input) (workflow.SessionContract, error) { return workflow.SessionContract{}, nil },
-		ReconcilerConfig{WorkerCount: 2, QueueCapacity: 2},
+		ReconcilerConfig{WorkerCount: 2, QueueCapacity: 2, Publisher: publisher},
 	)
 
 	reconciler.processSnapshot(context.Background(), reviewSnapshot())
 
 	require.Equal(t, 1, source.calls)
 	require.Equal(t, 1, client.cancelCalls)
+	require.Equal(t, input.PRKey, publisher.finalizedPR.PRKey)
 	require.Equal(t, 1, logs.FilterMessage("cancelled stale Orpheus review session").Len())
 }
 

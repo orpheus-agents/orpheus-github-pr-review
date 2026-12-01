@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 
@@ -48,7 +47,6 @@ type gitHubReviewSource interface {
 type SessionContractBuilder func(input review.Input) (workflow.SessionContract, error)
 
 type ReviewPublisher interface {
-	PendingReviews(reviewerID int64) ([]publication.ReviewRef, error)
 	Publish(ctx context.Context, input review.Input, bundle protocol.Bundle, notes ...review.NoteTemplates) error
 	PublishError(ctx context.Context, input review.Input, failure publication.Failure) error
 	PublishSkipped(ctx context.Context, input review.Input) error
@@ -309,12 +307,8 @@ type candidateInspection struct {
 }
 
 func (r *Reconciler) reconcileSnapshot(ctx context.Context, snapshot review.Snapshot) error {
-	inputs, err := r.publicationInputs(ctx, snapshot)
-	if err != nil {
-		return err
-	}
-	current := make(map[string]review.Input, len(inputs))
-	for _, input := range inputs {
+	current := make(map[string]review.Input, len(snapshot.Inputs))
+	for _, input := range snapshot.Inputs {
 		current[input.PRKey] = input
 	}
 
@@ -347,8 +341,8 @@ func (r *Reconciler) reconcileSnapshot(ctx context.Context, snapshot review.Snap
 		}
 	}
 
-	admissionInputs := make([]review.Input, 0, len(inputs))
-	for _, input := range inputs {
+	admissionInputs := make([]review.Input, 0, len(snapshot.Inputs))
+	for _, input := range snapshot.Inputs {
 		if _, active := activeByPR[input.PRKey]; active {
 			continue
 		}
@@ -392,49 +386,6 @@ func (r *Reconciler) reconcileSnapshot(ctx context.Context, snapshot review.Snap
 	}
 
 	return nil
-}
-
-func (r *Reconciler) publicationInputs(ctx context.Context, snapshot review.Snapshot) ([]review.Input, error) {
-	if r.publisher == nil {
-		return snapshot.Inputs, nil
-	}
-	refs, err := r.publisher.PendingReviews(snapshot.Reviewer.ID)
-	if err != nil {
-		return nil, publicationLifecycleError(err)
-	}
-	if len(refs) == 0 {
-		return snapshot.Inputs, nil
-	}
-	inputs := slices.Clone(snapshot.Inputs)
-	index := make(map[publication.ReviewRef]int, len(inputs))
-	for i, input := range inputs {
-		index[publication.ReviewRef{RepositoryID: input.Repository.ID, Number: input.PullRequest.Number}] = i
-	}
-	for _, ref := range refs {
-		if i, ok := index[ref]; ok {
-			inputs[i].PullRequest.HasPendingReview = true
-			continue
-		}
-		source, err := r.github.GetReviewInput(ctx, ref.RepositoryID, ref.Number)
-		if errors.Is(err, github.ErrRepositoryOutsideScope) {
-			continue
-		}
-		if err != nil {
-			if github.IsRetryable(err) {
-				return nil, lifecycleError(LifecyclePhaseGitHub, "github_request_failed", true, err)
-			}
-			r.logger.Error("failed to read pull request with unfinished publication",
-				zap.Int64("repository_id", ref.RepositoryID), zap.Int64("pull_request_number", ref.Number), zap.Error(err))
-			continue
-		}
-		source.PullRequest.HasPendingReview = true
-		input, err := review.NewInput(github.Host, snapshot.Reviewer, source)
-		if err != nil {
-			return nil, lifecycleError(LifecyclePhaseGitHub, "invalid_github_state", false, err)
-		}
-		inputs = append(inputs, input)
-	}
-	return inputs, nil
 }
 
 func (r *Reconciler) inspectCandidates(ctx context.Context, inputs []review.Input) []candidateInspection {
@@ -628,7 +579,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, input review.Input) error {
 }
 
 func (r *Reconciler) inspectCandidate(ctx context.Context, input review.Input) (bool, error) {
-	if r.publisher != nil && (input.PullRequest.HasPendingReview || input.PullRequest.AssignmentID > 0) {
+	if r.publisher != nil && input.PullRequest.AssignmentID > 0 {
 		finalized, err := r.publisher.Finalize(ctx, input)
 		if err != nil {
 			return false, publicationLifecycleError(err)

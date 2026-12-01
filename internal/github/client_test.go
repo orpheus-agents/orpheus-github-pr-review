@@ -255,11 +255,13 @@ func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testi
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL, viewer: User{ID: 17, Username: "reviewer"}}
 
+	require.NoError(t, client.RefreshRepositories(t.Context()))
 	pulls, err := client.ListPullRequestsForReview(t.Context(), 17)
 	require.NoError(t, err)
 	require.Equal(t, []PullRequest{{RepositoryID: 12, Number: 23}}, pulls)
 
 	changed.Store(true)
+	require.NoError(t, client.RefreshRepositories(t.Context()))
 	pulls, err = client.ListPullRequestsForReview(t.Context(), 17)
 	require.NoError(t, err)
 	require.Equal(t, []PullRequest{{RepositoryID: 16, Number: 23}, {RepositoryID: 17, Number: 23}}, pulls)
@@ -268,6 +270,7 @@ func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testi
 
 	limited := &Client{http: server.Client(), origin: server.URL, viewer: client.viewer,
 		names: []string{"otherorg/newrepo"}}
+	require.NoError(t, limited.RefreshRepositories(t.Context()))
 	pulls, err = limited.ListPullRequestsForReview(t.Context(), 17)
 	require.NoError(t, err)
 	require.Equal(t, []PullRequest{{RepositoryID: 16, Number: 23}}, pulls)
@@ -302,6 +305,7 @@ func TestSearchPagesDeduplicateAndRejectIncompleteResults(t *testing.T) {
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL, viewer: User{ID: 17}}
 
+	require.NoError(t, client.RefreshRepositories(t.Context()))
 	pulls, err := client.ListPullRequestsForReview(t.Context(), 17)
 	require.NoError(t, err)
 	require.Len(t, pulls, 101)

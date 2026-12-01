@@ -106,10 +106,10 @@ type repositoryResponse struct {
 	} `json:"permissions"`
 }
 
-func (c *Client) refreshRepositories(ctx context.Context) ([]Repository, error) {
+func (c *Client) RefreshRepositories(ctx context.Context) error {
 	items, err := listREST[repositoryResponse](ctx, c, "/user/repos")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	repositories := make([]Repository, 0, len(items))
 	seen := make(map[int64]bool, len(items))
@@ -121,7 +121,7 @@ func (c *Client) refreshRepositories(ctx context.Context) ([]Repository, error) 
 		owner, name, qualified := strings.Cut(item.FullName, "/")
 		if item.ID <= 0 || !qualified || owner == "" || name == "" || strings.Contains(name, "/") ||
 			item.CloneURL != "https://github.com/"+item.FullName+".git" {
-			return nil, errors.New("invalid GitHub review repository identity")
+			return errors.New("invalid GitHub review repository identity")
 		}
 		seen[item.ID] = true
 		repositories = append(repositories, Repository{
@@ -131,7 +131,7 @@ func (c *Client) refreshRepositories(ctx context.Context) ([]Repository, error) 
 	c.repositoryMu.Lock()
 	c.repositories = repositories
 	c.repositoryMu.Unlock()
-	return repositories, nil
+	return nil
 }
 
 func (c *Client) repository(id int64) (Repository, error) {

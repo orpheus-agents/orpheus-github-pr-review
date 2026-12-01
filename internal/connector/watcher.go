@@ -15,6 +15,7 @@ import (
 
 type gitHubClient interface {
 	CurrentUser(ctx context.Context) (github.User, error)
+	RefreshRepositories(ctx context.Context) error
 	ListPullRequestsForReview(ctx context.Context, reviewerID int64) ([]github.PullRequest, error)
 	GetReviewInput(ctx context.Context, repositoryID, number int64) (github.ReviewInput, error)
 }
@@ -29,9 +30,9 @@ type WatcherConfig struct {
 }
 
 // Watcher periodically discovers pull requests assigned to the authenticated
-// GitHub reviewer, fetches their control-plane inputs, and hands one complete
-// poll snapshot to the reconciler. It does not make admission or Orpheus
-// lifecycle decisions.
+// GitHub reviewer and passes verified inputs to the reconciler. A successful
+// repository refresh also lets the reconciler check active sessions when
+// candidate discovery fails.
 type Watcher struct {
 	logger         *zap.Logger
 	gitHubClient   gitHubClient
@@ -160,45 +161,16 @@ func (w *Watcher) stopping(ctx context.Context) bool {
 }
 
 func (w *Watcher) poll(ctx context.Context, reviewer github.User) {
-	pullRequests, err := w.gitHubClient.ListPullRequestsForReview(ctx, reviewer.ID)
-	if err != nil {
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-			return
+	if err := w.gitHubClient.RefreshRepositories(ctx); err != nil {
+		if ctx.Err() == nil {
+			w.logger.Error("failed to refresh GitHub review repositories", zap.Error(err))
 		}
-		w.logger.Error("failed to poll GitHub pull requests", zap.Error(err))
 		return
 	}
-
-	w.logger.Info("found GitHub pull requests assigned for review",
-		zap.Int("pull_request_count", len(pullRequests)),
-	)
-	inputs := make([]review.Input, 0, len(pullRequests))
-	for _, candidate := range pullRequests {
-		gitHubInput, err := w.gitHubClient.GetReviewInput(ctx, candidate.RepositoryID, candidate.Number)
-		if err != nil {
-			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-				return
-			}
-			w.logger.Error("failed to fetch GitHub review input",
-				zap.Int64("repository_id", candidate.RepositoryID),
-				zap.Int64("pull_request_number", candidate.Number),
-				zap.Error(err),
-			)
-			return
-		}
-
-		input, err := review.NewInput(w.gitHubHost, reviewer, gitHubInput)
-		if err != nil {
-			w.logger.Error("failed to prepare GitHub review input",
-				zap.Int64("repository_id", candidate.RepositoryID),
-				zap.Int64("pull_request_number", candidate.Number),
-				zap.Error(err),
-			)
-			return
-		}
-		inputs = append(inputs, input)
+	inputs := w.findReviewInputs(ctx, reviewer)
+	if ctx.Err() != nil {
+		return
 	}
-
 	if err := w.inputSink.Submit(ctx, review.Snapshot{Reviewer: reviewer, Inputs: inputs}); err != nil {
 		switch {
 		case errors.Is(err, context.Canceled) && ctx.Err() != nil:
@@ -213,4 +185,46 @@ func (w *Watcher) poll(ctx context.Context, reviewer github.User) {
 			w.logger.Error("failed to submit GitHub review snapshot", zap.Error(err))
 		}
 	}
+}
+
+func (w *Watcher) findReviewInputs(ctx context.Context, reviewer github.User) []review.Input {
+	pullRequests, err := w.gitHubClient.ListPullRequestsForReview(ctx, reviewer.ID)
+	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			return nil
+		}
+		w.logger.Error("failed to poll GitHub pull requests", zap.Error(err))
+		return nil
+	}
+
+	w.logger.Info("found GitHub pull requests assigned for review",
+		zap.Int("pull_request_count", len(pullRequests)),
+	)
+	inputs := make([]review.Input, 0, len(pullRequests))
+	for _, candidate := range pullRequests {
+		gitHubInput, err := w.gitHubClient.GetReviewInput(ctx, candidate.RepositoryID, candidate.Number)
+		if err != nil {
+			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+				return nil
+			}
+			w.logger.Error("failed to fetch GitHub review input",
+				zap.Int64("repository_id", candidate.RepositoryID),
+				zap.Int64("pull_request_number", candidate.Number),
+				zap.Error(err),
+			)
+			return nil
+		}
+
+		input, err := review.NewInput(w.gitHubHost, reviewer, gitHubInput)
+		if err != nil {
+			w.logger.Error("failed to prepare GitHub review input",
+				zap.Int64("repository_id", candidate.RepositoryID),
+				zap.Int64("pull_request_number", candidate.Number),
+				zap.Error(err),
+			)
+			return nil
+		}
+		inputs = append(inputs, input)
+	}
+	return inputs
 }

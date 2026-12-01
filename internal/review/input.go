@@ -21,8 +21,8 @@ type Input struct {
 	ReviewFingerprint string
 }
 
-// Snapshot contains the review inputs found by one successful search.
-// Active sessions and pending publications are reconciled directly.
+// Snapshot contains verified review inputs and the reviewer whose active
+// sessions should be checked directly if absent from the inputs.
 type Snapshot struct {
 	Reviewer github.User
 	Inputs   []Input

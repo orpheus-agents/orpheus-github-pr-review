@@ -15,7 +15,6 @@ import (
 var ErrStaleReview = errors.New("GitHub pull request diff is stale")
 var ErrReviewInactive = errors.New("GitHub review request is no longer active")
 var errPublicationUnconfirmed = errors.New("GitHub review publication is not confirmed")
-var errPublicationState = errors.New("publication state is unavailable")
 
 type Client interface {
 	GetPullRequest(context.Context, int64, int64) (github.PullRequest, error)
@@ -47,7 +46,7 @@ func Code(err error) string {
 }
 
 func IsRetryable(err error) bool {
-	return github.IsRetryable(err) || errors.Is(err, errPublicationUnconfirmed) || errors.Is(err, errPublicationState)
+	return github.IsRetryable(err) || errors.Is(err, errPublicationUnconfirmed)
 }
 
 func classify(code string, err error) error {
@@ -59,37 +58,10 @@ type Publisher struct {
 	client     Client
 	host       string
 	webBaseURL string
-	state      *State
 }
 
-func New(logger *zap.Logger, client Client, host, webBaseURL string, state *State) *Publisher {
-	return &Publisher{logger: logger, client: client, host: host, webBaseURL: webBaseURL, state: state}
-}
-
-func (p *Publisher) PendingReviews(reviewerID int64) ([]ReviewRef, error) {
-	refs, err := p.state.pending(reviewerID)
-	if err != nil {
-		return nil, classify("list_publication_state", errors.Join(errPublicationState, err))
-	}
-	return refs, nil
-}
-
-func publicationRef(input review.Input) ReviewRef {
-	return ReviewRef{RepositoryID: input.PullRequest.RepositoryID, Number: input.PullRequest.Number}
-}
-
-func (p *Publisher) recordPublication(input review.Input) error {
-	if err := p.state.record(input.Reviewer.ID, publicationRef(input)); err != nil {
-		return classify("record_publication", errors.Join(errPublicationState, err))
-	}
-	return nil
-}
-
-func (p *Publisher) removePublication(input review.Input) error {
-	if err := p.state.remove(input.Reviewer.ID, publicationRef(input)); err != nil {
-		return classify("remove_publication", errors.Join(errPublicationState, err))
-	}
-	return nil
+func New(logger *zap.Logger, client Client, host, webBaseURL string) *Publisher {
+	return &Publisher{logger: logger, client: client, host: host, webBaseURL: webBaseURL}
 }
 
 type threadAction struct {

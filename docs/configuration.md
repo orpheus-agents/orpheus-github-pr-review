@@ -16,13 +16,10 @@ Set the connector environment:
 | `WORKFLOWS_DIR` | Directory of Markdown workflows. Defaults to `workflows`. |
 | `POLL_INTERVAL_SECONDS` | Poll interval. Defaults to 30 seconds. |
 | `MAX_CONCURRENT_REVIEWS` | Maximum number of active reviews. Defaults to 4. |
-| `PUBLICATION_STATE_PATH` | Path to the publication database. Defaults to `state/publications.db`. |
 
 Run one connector process per Orpheus instance and reviewer identity.
 Use Orpheus v0.18.0 or later. The connector can run as a binary or as the
-`retailcrm/orpheus-github-pr-review` image. Mount the workflow directory read-only and store the
-publication database on a writable persistent volume. The connector uses it to find unfinished
-GitHub reviews after restarts, including drafts whose review request was removed.
+`retailcrm/orpheus-github-pr-review` image. Mount the workflow directory read-only.
 
 ## Sandbox
 
@@ -65,6 +62,10 @@ Choose the technical user under **Reviewers** on an open pull request. You can a
 personal requests and verifies the assignment directly before starting a single-run review.
 GitHub Search can take time to reflect a new request.
 Granting repository access to the reviewer makes that repository eligible on a later poll.
+
+The connector checks active sessions directly, including when a request disappears from GitHub
+Search. If publication was interrupted after a session finished and the request was removed,
+the next request on that pull request triggers a check for the connector's previous draft.
 
 The result appears as a GitHub review with comments and optional inline findings. GitHub clears
 the request for the technical user when the review is submitted. Request review again to start a

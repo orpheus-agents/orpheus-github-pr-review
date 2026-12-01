@@ -19,10 +19,9 @@ import (
 )
 
 type App struct {
-	logger           *zap.Logger
-	services         []namedService
-	shutdownTimeout  time.Duration
-	publicationState *publication.State
+	logger          *zap.Logger
+	services        []namedService
+	shutdownTimeout time.Duration
 }
 
 type service interface {
@@ -61,11 +60,6 @@ func New(cfg config.Config) (*App, error) {
 		_ = logger.Sync()
 		return nil, err
 	}
-	publicationState, err := publication.OpenState(cfg.PublicationStatePath)
-	if err != nil {
-		_ = logger.Sync()
-		return nil, fmt.Errorf("open publication state: %w", err)
-	}
 	contractOptions := workflow.Options{
 		GitHubHost:         github.Host,
 		RunTimeoutSeconds:  int(cfg.RunTimeout / time.Second),
@@ -90,7 +84,7 @@ func New(cfg config.Config) (*App, error) {
 			WorkerCount:        cfg.ReconcileWorkerCount,
 			QueueCapacity:      cfg.ReconcileQueueCapacity,
 			MaxConcurrent:      cfg.MaxConcurrentReviews,
-			Publisher:          publication.New(logger, gitHubClient, github.Host, cfg.Orpheus.WebBaseURL, publicationState),
+			Publisher:          publication.New(logger, gitHubClient, github.Host, cfg.Orpheus.WebBaseURL),
 		},
 	)
 	watcher := connector.NewWatcher(logger, gitHubClient, reconciler, connector.WatcherConfig{
@@ -104,8 +98,7 @@ func New(cfg config.Config) (*App, error) {
 			{name: "review reconciler", service: reconciler},
 			{name: "pull request watcher", service: watcher},
 		},
-		shutdownTimeout:  cfg.ShutdownTimeout,
-		publicationState: publicationState,
+		shutdownTimeout: cfg.ShutdownTimeout,
 	}, nil
 }
 
@@ -171,8 +164,5 @@ func (a *App) stopServices(ctx context.Context) error {
 }
 
 func (a *App) Close() {
-	if err := a.publicationState.Close(); err != nil {
-		a.logger.Error("failed to close publication state", zap.Error(err))
-	}
 	_ = a.logger.Sync()
 }
