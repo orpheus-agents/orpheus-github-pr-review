@@ -6,3 +6,4 @@ bin/
 .env
 tmp
 test.cov
+/state/

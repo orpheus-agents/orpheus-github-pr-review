@@ -187,7 +187,6 @@ func (w *Watcher) poll(ctx context.Context, reviewer github.User) {
 			return
 		}
 
-		gitHubInput.PullRequest.HasPendingReview = candidate.HasPendingReview
 		input, err := review.NewInput(w.gitHubHost, reviewer, gitHubInput)
 		if err != nil {
 			w.logger.Error("failed to prepare GitHub review input",

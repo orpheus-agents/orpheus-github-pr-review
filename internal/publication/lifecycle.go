@@ -32,18 +32,18 @@ func (p *Publisher) Finalize(ctx context.Context, input review.Input) (bool, err
 		return false, err
 	}
 	if pending.ID == 0 {
-		return submitted, nil
+		return submitted, p.removePublication(input)
 	}
 	assignment, diff, _, _ := reviewMarkerParts(pending.Body)
 	if !submitted && input.PullRequest.AssignmentID > 0 && input.PullRequest.State == "open" &&
 		assignment == markerHash(review.AssignmentKey(input)) && diff == input.DiffFingerprint &&
 		pending.CommitID == input.PullRequest.DiffRefs.HeadSHA {
-		return false, nil
+		return false, p.recordPublication(input)
 	}
 	if err := p.deleteDraft(ctx, input, pending); err != nil {
 		return false, err
 	}
-	return submitted, nil
+	return submitted, p.removePublication(input)
 }
 
 func (p *Publisher) PublishError(ctx context.Context, input review.Input, failure Failure) error {
@@ -117,7 +117,13 @@ func (p *Publisher) publish(ctx context.Context, input review.Input, outcome str
 	}
 
 	pending, submitted, err := p.reviews(ctx, input)
-	if err != nil || submitted {
+	if err != nil {
+		return err
+	}
+	if submitted {
+		return p.removePublication(input)
+	}
+	if err := p.recordPublication(input); err != nil {
 		return err
 	}
 	if pending.ID != 0 && (!hasTrailingMarker(pending.Body, lifecycleMarker(input, outcome)) || pending.CommitID != spec.CommitID) {
@@ -140,7 +146,7 @@ func (p *Publisher) publish(ctx context.Context, input review.Input, outcome str
 				return classify("confirm_pending_review", errors.Join(errPublicationUnconfirmed, readErr))
 			}
 			if done {
-				return nil
+				return p.removePublication(input)
 			}
 			if found.ID <= 0 || found.NodeID == "" || found.CommitID != spec.CommitID ||
 				!hasTrailingMarker(found.Body, lifecycleMarker(input, outcome)) {
@@ -172,7 +178,7 @@ func (p *Publisher) publish(ctx context.Context, input review.Input, outcome str
 	}
 	p.logger.Info("published GitHub review", zap.String("pull_request_key", input.PRKey),
 		zap.Int64("github_review_id", pending.ID), zap.String("outcome", outcome))
-	return nil
+	return p.removePublication(input)
 }
 
 func (p *Publisher) reviews(ctx context.Context, input review.Input) (github.Review, bool, error) {

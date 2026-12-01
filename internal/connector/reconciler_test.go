@@ -79,9 +79,16 @@ type reviewPublisherStub struct {
 	finalized    bool
 	finalizeErr  error
 	discardCalls int
+	pending      []publication.ReviewRef
+	finalizedPR  review.Input
 }
 
-func (s *reviewPublisherStub) Finalize(context.Context, review.Input) (bool, error) {
+func (s *reviewPublisherStub) PendingReviews(int64) ([]publication.ReviewRef, error) {
+	return s.pending, nil
+}
+
+func (s *reviewPublisherStub) Finalize(_ context.Context, input review.Input) (bool, error) {
+	s.finalizedPR = input
 	return s.finalized, s.finalizeErr
 }
 
@@ -110,6 +117,25 @@ func (s *reviewPublisherStub) Publish(_ context.Context, input review.Input, bun
 func (s *gitHubReviewSourceStub) GetReviewInput(context.Context, int64, int64) (github.ReviewInput, error) {
 	s.calls++
 	return s.input, s.err
+}
+
+func TestReconcilerRecoversPublicationMissingFromSearch(t *testing.T) {
+	t.Parallel()
+
+	reviewer := github.User{ID: 17, Username: "reviewer"}
+	gitHub := &gitHubReviewSourceStub{input: github.ReviewInput{
+		Repository:  github.Repository{ID: 12, FullName: "org/repo"},
+		PullRequest: github.PullRequest{RepositoryID: 12, Number: 23, State: "open"},
+	}}
+	publisher := &reviewPublisherStub{pending: []publication.ReviewRef{{RepositoryID: 12, Number: 23}}}
+	client := &orpheusMock{}
+	reconciler := NewReconciler(zap.NewNop(), gitHub, client, nil, ReconcilerConfig{Publisher: publisher})
+
+	require.NoError(t, reconciler.reconcileSnapshot(t.Context(), review.Snapshot{Reviewer: reviewer}))
+	require.Equal(t, 1, gitHub.calls)
+	require.Equal(t, "github.com:12#23", publisher.finalizedPR.PRKey)
+	require.Zero(t, publisher.finalizedPR.PullRequest.AssignmentID)
+	require.Zero(t, client.createCalls)
 }
 
 func (s concurrentOrpheusStub) FindSessions(ctx context.Context, key orpheus.ReviewSessionKey) ([]orpheus.Session, error) {

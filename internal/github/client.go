@@ -55,14 +55,17 @@ func IsRetryable(err error) bool {
 // The watcher sets the viewer at startup and refreshes the repository catalog
 // on each poll. The reconciler can read the catalog concurrently.
 type Client struct {
-	origin       string
-	token        string
-	names        []string
-	http         *http.Client
-	repositoryMu sync.RWMutex
-	repositories []Repository
-	viewer       User
-	retryAt      atomic.Int64
+	origin           string
+	token            string
+	names            []string
+	http             *http.Client
+	repositoryMu     sync.RWMutex
+	repositories     []Repository
+	viewer           User
+	coreRetryAt      atomic.Int64
+	searchRetryAt    atomic.Int64
+	graphQLRetryAt   atomic.Int64
+	secondaryRetryAt atomic.Int64
 }
 
 func New(cfg config.Config) (*Client, error) {
@@ -143,7 +146,7 @@ func (c *Client) repository(id int64) (Repository, error) {
 }
 
 func (c *Client) request(ctx context.Context, method, path, media string, payload any, limit int64) ([]byte, http.Header, error) {
-	if deadline := c.retryAt.Load(); time.Now().Unix() < deadline {
+	if time.Now().Unix() < max(c.retryDeadline(path).Load(), c.secondaryRetryAt.Load()) {
 		return nil, nil, ErrRateLimited
 	}
 	var body io.Reader
@@ -182,7 +185,7 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 	case response.StatusCode == http.StatusTooManyRequests,
 		response.StatusCode == http.StatusForbidden && (response.Header.Get("X-RateLimit-Remaining") == "0" ||
 			response.Header.Get("Retry-After") != "" || bytes.Contains(data, []byte("secondary rate limit"))):
-		c.pause(response.Header)
+		c.pause(path, response.Header)
 		return data, response.Header, ErrRateLimited
 	case response.StatusCode < 200 || response.StatusCode >= 300:
 		return data, response.Header, &responseError{status: response.StatusCode, path: request.URL.Path}
@@ -195,17 +198,36 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 
 var errResponseTooLarge = errors.New("GitHub response exceeds the allowed size")
 
-func (c *Client) pause(headers http.Header) {
+func (c *Client) retryDeadline(path string) *atomic.Int64 {
+	switch {
+	case path == "/graphql":
+		return &c.graphQLRetryAt
+	case strings.HasPrefix(path, "/search/"):
+		return &c.searchRetryAt
+	default:
+		return &c.coreRetryAt
+	}
+}
+
+func (c *Client) pause(path string, headers http.Header) {
 	now := time.Now()
-	until := now.Add(time.Minute).Unix()
+	var until int64
+	deadline := &c.secondaryRetryAt
+	if headers.Get("X-RateLimit-Remaining") == "0" {
+		deadline = c.retryDeadline(path)
+		if reset, err := strconv.ParseInt(headers.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
+			until = reset
+		}
+	}
 	if duration, err := strconv.ParseInt(headers.Get("Retry-After"), 10, 64); err == nil && duration > 0 {
-		until = now.Unix() + duration
-	} else if reset, err := strconv.ParseInt(headers.Get("X-RateLimit-Reset"), 10, 64); headers.Get("X-RateLimit-Remaining") == "0" && err == nil && reset > now.Unix() {
-		until = reset
+		until = max(until, now.Unix()+duration)
+	}
+	if until == 0 {
+		until = now.Add(time.Minute).Unix()
 	}
 	for {
-		previous := c.retryAt.Load()
-		if previous >= until || c.retryAt.CompareAndSwap(previous, until) {
+		previous := deadline.Load()
+		if previous >= until || deadline.CompareAndSwap(previous, until) {
 			return
 		}
 	}

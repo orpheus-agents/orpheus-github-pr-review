@@ -2,6 +2,7 @@ package publication
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ type fakeGitHub struct {
 	draft                     github.ReviewDraft
 	creates, submits, deletes int
 	loseCreate, loseSubmit    bool
+	cannotReadCreatedDraft    bool
 }
 
 func (c *fakeGitHub) GetPullRequest(context.Context, int64, int64) (github.PullRequest, error) {
@@ -30,6 +32,9 @@ func (c *fakeGitHub) GetPullRequest(context.Context, int64, int64) (github.PullR
 func (c *fakeGitHub) ListReviews(context.Context, int64, int64) ([]github.Review, error) {
 	if c.review.ID == 0 {
 		return nil, nil
+	}
+	if c.cannotReadCreatedDraft {
+		return nil, context.DeadlineExceeded
 	}
 	return []github.Review{c.review}, nil
 }
@@ -72,11 +77,19 @@ func publicationFixture(t *testing.T) (review.Input, *fakeGitHub) {
 	return input, &fakeGitHub{current: pr, viewer: viewer}
 }
 
+func testState(t *testing.T) *State {
+	t.Helper()
+	state, err := OpenState(filepath.Join(t.TempDir(), "publications.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, state.Close()) })
+	return state
+}
+
 func TestPendingAndSubmitRecoveryUsesOneReview(t *testing.T) {
 	t.Parallel()
 	input, client := publicationFixture(t)
 	client.loseCreate, client.loseSubmit = true, true
-	publisher := New(zap.NewNop(), client, github.Host, "https://orpheus.example")
+	publisher := New(zap.NewNop(), client, github.Host, "https://orpheus.example", testState(t))
 	err := publisher.PublishError(t.Context(), input, Failure{
 		Message: "Public error <detail> @somebody", Code: "run_failed",
 		Notes: review.NoteTemplates{Fail: "Review failed.\n\n> {{ .Reason }}"},
@@ -98,7 +111,7 @@ func TestStaleRunDoesNotCloseNewRequest(t *testing.T) {
 	input, client := publicationFixture(t)
 	client.current.AssignmentID++
 	client.current.DiffRefs.HeadSHA = "new-head"
-	publisher := New(zap.NewNop(), client, github.Host, "")
+	publisher := New(zap.NewNop(), client, github.Host, "", testState(t))
 	require.NoError(t, publisher.Discard(t.Context(), input))
 	require.ErrorIs(t, publisher.PublishSkipped(t.Context(), input), ErrReviewInactive)
 	require.Zero(t, client.creates)
@@ -113,11 +126,59 @@ func TestRemovedRequestCleansUpOwnedPendingReview(t *testing.T) {
 	input.PullRequest.AssignmentID = 0
 	input.PullRequest.Reviewers = nil
 	client.current = input.PullRequest
-	publisher := New(zap.NewNop(), client, github.Host, "")
+	publisher := New(zap.NewNop(), client, github.Host, "", testState(t))
 	_, err := publisher.Finalize(t.Context(), input)
 	require.NoError(t, err)
 	require.Equal(t, 1, client.deletes)
 	require.Zero(t, client.submits)
+}
+
+func TestPublicationRecoversDurableDraftAfterRestart(t *testing.T) {
+	t.Parallel()
+
+	for _, removed := range []bool{false, true} {
+		name := "resume"
+		if removed {
+			name = "clean up removed assignment"
+		}
+		t.Run(name, func(t *testing.T) {
+			input, client := publicationFixture(t)
+			client.loseCreate, client.cannotReadCreatedDraft = true, true
+			path := filepath.Join(t.TempDir(), "publications.db")
+			state, err := OpenState(path)
+			require.NoError(t, err)
+			publisher := New(zap.NewNop(), client, github.Host, "", state)
+			require.ErrorContains(t, publisher.PublishSkipped(t.Context(), input), "confirm_pending_review")
+			require.NoError(t, state.Close())
+
+			state, err = OpenState(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, state.Close()) })
+			publisher = New(zap.NewNop(), client, github.Host, "", state)
+			refs, err := publisher.PendingReviews(input.Reviewer.ID)
+			require.NoError(t, err)
+			require.Equal(t, []ReviewRef{{RepositoryID: 12, Number: 23}}, refs)
+			client.cannotReadCreatedDraft = false
+
+			if removed {
+				input.PullRequest.AssignmentID = 0
+				input.PullRequest.Reviewers = nil
+				client.current = input.PullRequest
+				_, err = publisher.Finalize(t.Context(), input)
+				require.NoError(t, err)
+				require.Equal(t, 1, client.deletes)
+				require.Zero(t, client.submits)
+			} else {
+				require.NoError(t, publisher.PublishSkipped(t.Context(), input))
+				require.Equal(t, 1, client.submits)
+				require.Zero(t, client.deletes)
+			}
+			require.Equal(t, 1, client.creates)
+			refs, err = publisher.PendingReviews(input.Reviewer.ID)
+			require.NoError(t, err)
+			require.Empty(t, refs)
+		})
+	}
 }
 
 func TestInlineCommentsUseGitHubPathAndSide(t *testing.T) {

@@ -42,6 +42,7 @@ type Config struct {
 	ReconcileQueueCapacity int
 	MaxConcurrentReviews   int
 	WorkflowsDir           string
+	PublicationStatePath   string
 	GitHub                 GitHub
 	Orpheus                Orpheus
 }
@@ -71,6 +72,7 @@ func Load() (Config, error) {
 	v.SetDefault("reconcile_queue_capacity", 128)
 	v.SetDefault("max_concurrent_reviews", 4)
 	v.SetDefault("workflows_dir", "workflows")
+	v.SetDefault("publication_state_path", "state/publications.db")
 	v.AutomaticEnv()
 
 	if _, err := os.Stat(".env"); err == nil {
@@ -160,6 +162,10 @@ func Load() (Config, error) {
 	if workflowsDir == "" {
 		return Config{}, errors.New("WORKFLOWS_DIR is required")
 	}
+	publicationStatePath := strings.TrimSpace(v.GetString("publication_state_path"))
+	if publicationStatePath == "" {
+		return Config{}, errors.New("PUBLICATION_STATE_PATH is required")
+	}
 
 	return Config{
 		Mode:                   mode,
@@ -174,6 +180,7 @@ func Load() (Config, error) {
 		ReconcileQueueCapacity: reconcileQueueCapacity,
 		MaxConcurrentReviews:   maxConcurrentReviews,
 		WorkflowsDir:           workflowsDir,
+		PublicationStatePath:   publicationStatePath,
 		GitHub: GitHub{
 			Token:        gitHubToken,
 			Repositories: repositories,

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -131,14 +133,11 @@ func TestSubmitReviewUsesNativeCommentReview(t *testing.T) {
 	require.NoError(t, client.SubmitReview(context.Background(), 12, 23, 11, "finished"))
 }
 
-func TestDiscoveryReportsGraphQLFailureWithRepositoryAndRequestDetails(t *testing.T) {
+func TestGraphQLFailureKeepsDiagnostics(t *testing.T) {
 	t.Parallel()
 
 	const token = "mock-sensitive-bearer"
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /user/repos", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"id":12,"full_name":"org/repo","clone_url":"https://github.com/org/repo.git","permissions":{"push":true}}]`))
-	})
 	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-GitHub-Request-Id", "ABC:123")
 		w.Header().Set("X-RateLimit-Remaining", "41")
@@ -152,10 +151,8 @@ func TestDiscoveryReportsGraphQLFailureWithRepositoryAndRequestDetails(t *testin
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL, token: token, viewer: User{ID: 17, Username: "reviewer"}}
 
-	pulls, err := client.ListPullRequestsForReview(t.Context(), 17)
-	require.Nil(t, pulls)
-	require.ErrorContains(t, err, "discover review requests in org/repo")
-	require.ErrorContains(t, err, "GitHub GraphQL list open pull requests")
+	err := client.graphQL(t.Context(), "list review threads", threadListQuery, nil, nil)
+	require.ErrorContains(t, err, "GitHub GraphQL list review threads")
 	require.ErrorContains(t, err, `request_id="ABC:123"`)
 	require.ErrorContains(t, err, `rate_limit_remaining="41"`)
 	require.ErrorContains(t, err, `rate_limit_reset="1796050800"`)
@@ -183,7 +180,7 @@ func TestGraphQLReplyKeepsRateLimitAndOmitsReflectedComment(t *testing.T) {
 	require.ErrorContains(t, err, `request_id="ABC:456"`)
 	require.ErrorContains(t, err, `retry_after="60"`)
 	require.ErrorContains(t, err, `type="RATE_LIMITED" code="429"`)
-	require.Positive(t, client.retryAt.Load())
+	require.Positive(t, client.secondaryRetryAt.Load())
 	require.NotContains(t, err.Error(), body)
 }
 
@@ -199,11 +196,11 @@ func TestGraphQLHTTPErrorIncludesGitHubReason(t *testing.T) {
 	defer server.Close()
 	client := &Client{http: server.Client(), origin: server.URL}
 
-	err := client.graphQL(t.Context(), "list open pull requests", discoveryQuery, nil, nil)
+	err := client.graphQL(t.Context(), "list review threads", threadListQuery, nil, nil)
 	require.ErrorIs(t, err, ErrRateLimited)
 	require.ErrorContains(t, err, `request_id="ABC:789"`)
 	require.ErrorContains(t, err, message)
-	require.Positive(t, client.retryAt.Load())
+	require.Positive(t, client.secondaryRetryAt.Load())
 }
 
 func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testing.T) {
@@ -233,30 +230,17 @@ func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testi
 		}
 		_ = json.NewEncoder(w).Encode(items)
 	})
-	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
-		var payload struct{ Variables map[string]string }
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			http.Error(w, "invalid discovery request", http.StatusBadRequest)
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("q") != assignedPullRequestsQuery || r.URL.Query().Get("per_page") != "100" {
+			http.Error(w, "unexpected search query", http.StatusBadRequest)
 			return
 		}
-		ids := map[string]int64{"org/previous": 12, "OtherOrg/NewRepo": 16, "another/available": 17}
-		repository := payload.Variables["owner"] + "/" + payload.Variables["repo"]
-		id := ids[repository]
-		if id == 0 {
-			http.Error(w, "unexpected repository", http.StatusBadRequest)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
-			"databaseId": id,
-			"pullRequests": map[string]any{"nodes": []any{
-				map[string]any{"number": 23, "reviewRequests": map[string]any{"nodes": []any{
-					map[string]any{"requestedReviewer": map[string]int64{"databaseId": 17}},
-				}}},
-				map[string]any{"number": 24, "reviewRequests": map[string]any{"nodes": []any{
-					map[string]any{"requestedReviewer": map[string]int64{"databaseId": 99}},
-				}}},
-			}},
-		}}})
+		const firstPage = `{"total_count":3,"items":[
+			{"number":23,"repository_url":"https://api.github.com/repos/org/previous"},
+			{"number":23,"repository_url":"https://api.github.com/repos/otherorg/newrepo"},
+			{"number":23,"repository_url":"https://api.github.com/repos/another/available"}
+		]}`
+		_, _ = w.Write([]byte(firstPage))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -278,4 +262,75 @@ func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testi
 	pulls, err = limited.ListPullRequestsForReview(t.Context(), 17)
 	require.NoError(t, err)
 	require.Equal(t, []PullRequest{{RepositoryID: 16, Number: 23}}, pulls)
+}
+
+func TestSearchPagesDeduplicateAndRejectIncompleteResults(t *testing.T) {
+	t.Parallel()
+
+	var incomplete atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /user/repos", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":12,"full_name":"org/repo","clone_url":"https://github.com/org/repo.git","permissions":{"push":true}}]`))
+	})
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		count := 100
+		if r.URL.Query().Get("page") == "2" {
+			count = 2
+		}
+		items := make([]map[string]any, 0, count)
+		for i := range count {
+			number := i + 1
+			if count == 2 {
+				number += 99
+			}
+			items = append(items, map[string]any{"number": number, "repository_url": "https://api.github.com/repos/org/repo"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"total_count": 101, "incomplete_results": count == 2 && incomplete.Load(), "items": items,
+		})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := &Client{http: server.Client(), origin: server.URL, viewer: User{ID: 17}}
+
+	pulls, err := client.ListPullRequestsForReview(t.Context(), 17)
+	require.NoError(t, err)
+	require.Len(t, pulls, 101)
+	require.EqualValues(t, 101, pulls[100].Number)
+	incomplete.Store(true)
+	pulls, err = client.ListPullRequestsForReview(t.Context(), 17)
+	require.ErrorContains(t, err, "incomplete GitHub review request search results")
+	require.Nil(t, pulls)
+}
+
+func TestGraphQLPrimaryRateLimitHonorsResetAndLeavesRESTAvailable(t *testing.T) {
+	t.Parallel()
+
+	reset := time.Now().Add(20 * time.Minute).Unix()
+	var graphQLCalls atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
+		graphQLCalls.Add(1)
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
+		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMIT","message":"API rate limit already exceeded"}]}`))
+	})
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":17,"login":"reviewer"}`))
+	})
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := &Client{http: server.Client(), origin: server.URL}
+
+	err := client.graphQL(t.Context(), "list review threads", threadListQuery, nil, nil)
+	require.ErrorIs(t, err, ErrRateLimited)
+	require.Equal(t, reset, client.graphQLRetryAt.Load())
+	require.ErrorIs(t, client.graphQL(t.Context(), "list review threads", threadListQuery, nil, nil), ErrRateLimited)
+	require.EqualValues(t, 1, graphQLCalls.Load())
+	_, err = client.CurrentUser(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, client.json(t.Context(), http.MethodGet, "/search/issues?page=1", nil, nil))
 }

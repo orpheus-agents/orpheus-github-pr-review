@@ -1,10 +1,15 @@
 services:
   review:
-    image: retailcrm/orpheus-github-pr-review:0.2.0
+    image: retailcrm/orpheus-github-pr-review:0.4.0
     init: true
     env_file: .env
     environment:
       WORKFLOWS_DIR: /var/app/workflows
+      PUBLICATION_STATE_PATH: /var/app/state/publications.db
     volumes:
       - ./workflows:/var/app/workflows:ro
+      - publication-state:/var/app/state
     stop_grace_period: 30s
+
+volumes:
+  publication-state:

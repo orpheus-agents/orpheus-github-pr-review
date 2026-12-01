@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,8 +75,8 @@ func (c *Client) graphQL(ctx context.Context, operation, query string, variables
 			details = "response contained no data"
 		}
 		for _, failure := range response.Errors {
-			if failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
-				c.pause(nil)
+			if headers.Get("X-RateLimit-Remaining") == "0" || failure.Type == "RATE_LIMIT" || failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
+				c.pause("/graphql", headers)
 				return fmt.Errorf("GitHub GraphQL %s%s: %s: %w", operation, graphQLRequestDetails(headers), details, ErrRateLimited)
 			}
 		}
@@ -165,85 +164,6 @@ func (c *Client) graphQLLogValue(value string) string {
 	return value
 }
 
-const discoveryQuery = `query($owner: String!, $repo: String!, $login: String!, $cursor: String) {
-  repository(owner: $owner, name: $repo) {
-    databaseId
-    pullRequests(first: 25, states: OPEN, after: $cursor) {
-      nodes {
-        number
-        reviewRequests(first: 100) {
-          nodes { requestedReviewer { ... on User { databaseId } } }
-          pageInfo { hasNextPage }
-        }
-        reviews(first: 1, author: $login, states: [PENDING]) { nodes { id } }
-      }
-      pageInfo { hasNextPage endCursor }
-    }
-  }
-}`
-
-func (c *Client) ListPullRequestsForReview(ctx context.Context, reviewerID int64) ([]PullRequest, error) {
-	if reviewerID <= 0 || reviewerID != c.viewer.ID {
-		return nil, errors.New("invalid GitHub reviewer identity")
-	}
-	repositories, err := c.refreshRepositories(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var candidates []PullRequest
-	for _, repository := range repositories {
-		owner, repo, _ := strings.Cut(repository.FullName, "/")
-		var cursor *string
-		for {
-			var result struct {
-				Repository struct {
-					DatabaseID   int64
-					PullRequests connection[struct {
-						Number         int64
-						ReviewRequests connection[struct{ RequestedReviewer struct{ DatabaseID int64 } }]
-						Reviews        connection[struct{ ID string }]
-					}]
-				}
-			}
-			if err := c.graphQL(ctx, "list open pull requests", discoveryQuery, map[string]any{
-				"owner": owner, "repo": repo, "login": c.viewer.Username, "cursor": cursor,
-			}, &result); err != nil {
-				return nil, fmt.Errorf("discover review requests in %s: %w", repository.FullName, err)
-			}
-			if result.Repository.DatabaseID != repository.ID {
-				return nil, errors.New("GitHub repository identity changed")
-			}
-			pulls := result.Repository.PullRequests
-			for _, pr := range pulls.Nodes {
-				if pr.Number <= 0 || pr.ReviewRequests.PageInfo.HasNextPage {
-					return nil, errors.New("incomplete GitHub pull request listing")
-				}
-				assigned := slices.ContainsFunc(pr.ReviewRequests.Nodes, func(node struct{ RequestedReviewer struct{ DatabaseID int64 } }) bool {
-					return node.RequestedReviewer.DatabaseID == reviewerID
-				})
-				pending := len(pr.Reviews.Nodes) > 0
-				if assigned || pending {
-					candidates = append(candidates, PullRequest{RepositoryID: repository.ID, Number: pr.Number, HasPendingReview: pending})
-				}
-			}
-			var previous string
-			if cursor != nil {
-				previous = *cursor
-			}
-			next, err := pulls.PageInfo.next(previous)
-			if err != nil {
-				return nil, err
-			}
-			if next == nil {
-				break
-			}
-			cursor = next
-		}
-	}
-	return candidates, nil
-}
-
-// GitHub encodes its GraphQL BigInt scalar as a decimal string.
 type databaseID int64
 
 func (id *databaseID) UnmarshalJSON(data []byte) error {
