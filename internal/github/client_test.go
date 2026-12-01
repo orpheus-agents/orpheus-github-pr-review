@@ -316,7 +316,7 @@ func TestSearchPagesDeduplicateAndRejectIncompleteResults(t *testing.T) {
 	require.Nil(t, pulls)
 }
 
-func TestGraphQLPrimaryRateLimitHonorsResetAndLeavesRESTAvailable(t *testing.T) {
+func TestExplicitGraphQLRateLimitHonorsResetWithoutRemainingHeader(t *testing.T) {
 	t.Parallel()
 
 	reset := time.Now().Add(20 * time.Minute).Unix()
@@ -324,7 +324,6 @@ func TestGraphQLPrimaryRateLimitHonorsResetAndLeavesRESTAvailable(t *testing.T) 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
 		graphQLCalls.Add(1)
-		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
 		_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMIT","message":"API rate limit already exceeded"}]}`))
 	})

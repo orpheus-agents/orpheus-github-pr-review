@@ -75,8 +75,10 @@ func (c *Client) graphQL(ctx context.Context, operation, query string, variables
 			details = "response contained no data"
 		}
 		for _, failure := range response.Errors {
-			if headers.Get("X-RateLimit-Remaining") == "0" || failure.Type == "RATE_LIMIT" || failure.Type == "RATE_LIMITED" || failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit") {
-				c.pause("/graphql", headers)
+			secondary := failure.Type == "ABUSE_DETECTED" || strings.Contains(failure.Message, "secondary rate limit")
+			primary := !secondary && (failure.Type == "RATE_LIMIT" || headers.Get("X-RateLimit-Remaining") == "0")
+			if primary || secondary || failure.Type == "RATE_LIMITED" {
+				c.pause("/graphql", headers, primary)
 				return fmt.Errorf("GitHub GraphQL %s%s: %s: %w", operation, graphQLRequestDetails(headers), details, ErrRateLimited)
 			}
 		}

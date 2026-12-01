@@ -185,7 +185,7 @@ func (c *Client) request(ctx context.Context, method, path, media string, payloa
 	case response.StatusCode == http.StatusTooManyRequests,
 		response.StatusCode == http.StatusForbidden && (response.Header.Get("X-RateLimit-Remaining") == "0" ||
 			response.Header.Get("Retry-After") != "" || bytes.Contains(data, []byte("secondary rate limit"))):
-		c.pause(path, response.Header)
+		c.pause(path, response.Header, response.Header.Get("X-RateLimit-Remaining") == "0")
 		return data, response.Header, ErrRateLimited
 	case response.StatusCode < 200 || response.StatusCode >= 300:
 		return data, response.Header, &responseError{status: response.StatusCode, path: request.URL.Path}
@@ -209,11 +209,11 @@ func (c *Client) retryDeadline(path string) *atomic.Int64 {
 	}
 }
 
-func (c *Client) pause(path string, headers http.Header) {
+func (c *Client) pause(path string, headers http.Header, primary bool) {
 	now := time.Now()
 	var until int64
 	deadline := &c.secondaryRetryAt
-	if headers.Get("X-RateLimit-Remaining") == "0" {
+	if primary {
 		deadline = c.retryDeadline(path)
 		if reset, err := strconv.ParseInt(headers.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
 			until = reset
