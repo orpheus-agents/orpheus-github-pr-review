@@ -231,8 +231,17 @@ func TestDiscoveryRefreshesAccessibleRepositoriesAndHonorsOptionalLimit(t *testi
 		_ = json.NewEncoder(w).Encode(items)
 	})
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("q") != assignedPullRequestsQuery || r.URL.Query().Get("per_page") != "100" {
+		query := r.URL.Query().Get("q")
+		switch query {
+		case assignedPullRequestsQuery + " repo:org/previous",
+			assignedPullRequestsQuery + " repo:OtherOrg/NewRepo repo:another/available",
+			assignedPullRequestsQuery + " repo:OtherOrg/NewRepo":
+		default:
 			http.Error(w, "unexpected search query", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("per_page") != "100" {
+			http.Error(w, "unexpected search page size", http.StatusBadRequest)
 			return
 		}
 		const firstPage = `{"total_count":3,"items":[

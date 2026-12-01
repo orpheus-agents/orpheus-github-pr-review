@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,12 +21,28 @@ func (c *Client) ListPullRequestsForReview(ctx context.Context, reviewerID int64
 	if err != nil {
 		return nil, err
 	}
-	if len(repositories) == 0 {
-		return nil, nil
+	// Scope the search on GitHub so unrelated assignments do not fill its
+	// result window. Bound the group size to keep the request URL short.
+	const repositoriesPerSearch = 40
+	var candidates []PullRequest
+	for group := range slices.Chunk(repositories, repositoriesPerSearch) {
+		pulls, err := c.searchPullRequests(ctx, group)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, pulls...)
 	}
+	return candidates, nil
+}
+
+func (c *Client) searchPullRequests(ctx context.Context, repositories []Repository) ([]PullRequest, error) {
 	repositoryIDs := make(map[string]int64, len(repositories))
+	var query strings.Builder
+	query.WriteString(assignedPullRequestsQuery)
 	for _, repo := range repositories {
 		repositoryIDs[strings.ToLower(apiOrigin+"/repos/"+repo.FullName)] = repo.ID
+		query.WriteString(" repo:")
+		query.WriteString(repo.FullName)
 	}
 
 	type searchItem struct {
@@ -37,7 +54,7 @@ func (c *Client) ListPullRequestsForReview(ctx context.Context, reviewerID int64
 	var candidates []PullRequest
 	seen := make(map[[2]int64]bool)
 	params := url.Values{
-		"q":        {assignedPullRequestsQuery},
+		"q":        {query.String()},
 		"per_page": {strconv.Itoa(pageSize)},
 	}
 	for page := 1; page <= resultLimit/pageSize; page++ {

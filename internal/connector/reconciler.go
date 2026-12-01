@@ -565,7 +565,7 @@ func (r *Reconciler) reconcileRecoveredSession(ctx context.Context, input review
 		if err := r.publisher.Discard(ctx, input); err != nil {
 			return publicationLifecycleError(err)
 		}
-	} else if r.publisher != nil && input.PullRequest.HasPendingReview {
+	} else if r.publisher != nil {
 		if _, err := r.publisher.Finalize(ctx, input); err != nil {
 			return publicationLifecycleError(err)
 		}
