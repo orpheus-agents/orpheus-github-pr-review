@@ -19,12 +19,23 @@ type fakeGitHub struct {
 	viewer                    github.User
 	review                    github.Review
 	draft                     github.ReviewDraft
+	threadSnapshots           [][]github.Discussion
 	creates, submits, deletes int
 	loseCreate, loseSubmit    bool
 }
 
 func (c *fakeGitHub) GetPullRequest(context.Context, int64, int64) (github.PullRequest, error) {
 	return c.current, nil
+}
+
+func (c *fakeGitHub) GetDiff(context.Context, int64, int64, github.DiffRefs) (github.Diff, error) {
+	return github.Diff{}, nil
+}
+
+func (c *fakeGitHub) ListPullRequestDiscussions(context.Context, int64, int64) ([]github.Discussion, error) {
+	threads := c.threadSnapshots[0]
+	c.threadSnapshots = c.threadSnapshots[1:]
+	return threads, nil
 }
 
 func (c *fakeGitHub) ListReviews(context.Context, int64, int64) ([]github.Review, error) {
@@ -137,6 +148,47 @@ func TestNewRequestClearsDraftForPreviousAssignment(t *testing.T) {
 	require.NoError(t, publisher.PublishSkipped(t.Context(), input))
 	require.Equal(t, 1, client.creates)
 	require.Equal(t, 1, client.submits)
+}
+
+func TestOutdatedResolutionDoesNotBlockReview(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name                string
+		threadChangesDuring bool
+	}{
+		{name: "outdated when planning"},
+		{name: "outdated before applying", threadChangesDuring: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input, client := publicationFixture(t)
+			marker := FindingMarker("old-diff", protocol.Finding{ID: "F-0001"})
+			thread := github.Discussion{
+				ID:               "old-thread",
+				ViewerCanReply:   true,
+				ViewerCanResolve: true,
+				Notes:            []github.Note{{ID: 11, Author: input.Reviewer, Body: "Old finding\n\n" + marker}},
+			}
+			if test.threadChangesDuring {
+				client.threadSnapshots = append(client.threadSnapshots, []github.Discussion{thread})
+			}
+			thread.ResolutionCause = github.ResolutionCauseOutdatedByPush
+			client.threadSnapshots = append(client.threadSnapshots, []github.Discussion{thread})
+			publisher := New(zap.NewNop(), client, github.Host, "")
+			bundle := protocol.Bundle{
+				Confirmed: []protocol.Finding{{ID: "F-0002", Path: "file.go", Line: 1, Side: "RIGHT", Title: "New finding"}},
+				Resolutions: []protocol.Resolution{{
+					DiscussionID: thread.ID, NoteID: 11, Marker: marker, Body: "Fixed in the current diff.",
+				}},
+			}
+
+			require.NoError(t, publisher.Publish(t.Context(), input, bundle))
+			require.Contains(t, client.draft.Body, "**New finding**")
+			require.True(t, hasTrailingMarker(client.draft.Body, lifecycleMarker(input, "complete")))
+			require.Equal(t, 1, client.submits)
+			require.Empty(t, client.threadSnapshots)
+		})
+	}
 }
 
 func TestInlineCommentsUseGitHubPathAndSide(t *testing.T) {

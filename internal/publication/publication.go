@@ -151,7 +151,7 @@ func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle prot
 		if !ok {
 			return classify("resolution_not_owned", errors.New("resolution target is not an owned GitHub review comment"))
 		}
-		if thread.Resolved {
+		if thread.Resolved || thread.ResolutionCause == github.ResolutionCauseOutdatedByPush {
 			continue
 		}
 		actions = append(actions, threadAction{
@@ -176,11 +176,10 @@ func (p *Publisher) applyThreadAction(ctx context.Context, input review.Input, d
 	if !ok {
 		return classify("thread_not_owned", errors.New("GitHub thread changed during publication"))
 	}
-	if thread.Resolved == action.resolved {
+	if thread.Resolved == action.resolved || (action.resolved && thread.ResolutionCause == github.ResolutionCauseOutdatedByPush) {
 		return nil
 	}
-	if thread.ResolutionCause == github.ResolutionCauseOutdatedByPush ||
-		(!action.resolved && thread.ResolutionCause != github.ResolutionCauseExplicit) {
+	if !action.resolved && thread.ResolutionCause != github.ResolutionCauseExplicit {
 		return classify("thread_state_changed", errors.New("GitHub thread is no longer eligible for this action"))
 	}
 	if (action.resolved && !thread.ViewerCanResolve) || (!action.resolved && !thread.ViewerCanUnresolve) {
