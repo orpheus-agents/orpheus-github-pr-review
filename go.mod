@@ -1,11 +1,11 @@
 module github.com/orpheus-agents/orpheus-github-pr-review
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/bluekeyes/go-gitdiff v0.9.0
 	github.com/google/uuid v1.6.0
-	github.com/orpheus-agents/orpheus v0.21.0
+	github.com/orpheus-agents/orpheus v0.24.0
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/zap v1.28.0
@@ -24,6 +24,6 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

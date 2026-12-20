@@ -100,7 +100,7 @@ func TestListActiveSessionsReadsLatestRunAndRepositorysRecoveryIdentity(t *testi
 			_, _ = io.WriteString(response, `{
 				"items":[{
 					"id":"00000000-0000-4000-8000-000000000001",
-					"configuration":{"sandbox":{"services":["github"],"env_names":[],"env_from":[]}},
+					"configuration":{"sandbox":{"services":[{"code":"github","id":"00000000-0000-4000-8000-000000000005"},{"code":"retired","id":null}],"env_names":[],"env_from":[]}},
                     "last_run_id":"00000000-0000-4000-8000-000000000002",
 					"external_key":"https://github.example.com:42#17",
 					"allow_multiple_runs":false,
@@ -116,7 +116,7 @@ func TestListActiveSessionsReadsLatestRunAndRepositorysRecoveryIdentity(t *testi
 				"id":"00000000-0000-4000-8000-000000000002",
 				"session_id":"00000000-0000-4000-8000-000000000001",
 				"status":"running",
-				"services":["github-registry"],"env_from":[],"env_names":[],"harness_env_names":["GITHUB_TOKEN"],
+				"services":[{"code":"github-registry","id":"00000000-0000-4000-8000-000000000006"},{"code":"retired","id":null}],"env_from":[],"env_names":[],"harness_env_names":["GITHUB_TOKEN"],
                 "input_fingerprint":"review-fingerprint",
 				"created_at":"2026-10-02T10:00:00Z"
 			}`)
@@ -167,7 +167,7 @@ func TestFindSessionsRepositorysAgentAndHookResults(t *testing.T) {
 				"session_id":"00000000-0000-4000-8000-000000000001",
 				"status":"completed",
 				"agent_status":"completed",
-                "services":["github-registry"],"env_names":[],"env_from":[],"harness_env_names":["GITHUB_TOKEN"],
+                "services":[{"code":"github-registry","id":"00000000-0000-4000-8000-000000000006"},{"code":"retired","id":null}],"env_names":[],"env_from":[],"harness_env_names":["GITHUB_TOKEN"],
 				"error":{"code":"run_failed","message":"Run failure"},
 				"agent_error":{"code":"harness_failed","message":"Selected model is at capacity"},
 				"input_fingerprint":"review-fingerprint",
