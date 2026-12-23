@@ -92,3 +92,19 @@ The result appears as a GitHub review with comments and optional inline findings
 the request for the technical user when the review is submitted. Request review again to start a
 new run. A change to the pinned diff while the run is active cancels that run and prompts a
 new request.
+
+### Incomplete reviews
+
+If the agent reviewed the pinned diff but could not finish a required check, the review
+includes a warning, the confirmed finding count and up to ten unfinished checks. The warning
+reports how many more checks remain. When space is tight, the connector keeps the findings
+and lists only the descriptions that fit in full. Empty or invalid text gets a generic
+explanation. The packing hook must still be able to read each artifact.
+
+The warning and fallback use the saved workflow language. Values `ru`, `ru-*`
+and `Russian` select Russian, regardless of case. Other values select English. The agent
+writes the summaries in the configured language.
+
+An incomplete review can contain zero findings. It uses neither note template, omits
+recommendations and leaves earlier discussions open. Address the obstacles and request
+another review. A failed run or a diff that could not be reviewed still produces an error.

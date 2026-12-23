@@ -19,6 +19,7 @@ type fakeGitHub struct {
 	viewer                    github.User
 	review                    github.Review
 	draft                     github.ReviewDraft
+	diff                      github.Diff
 	threadSnapshots           [][]github.Discussion
 	creates, submits, deletes int
 	loseCreate, loseSubmit    bool
@@ -29,7 +30,7 @@ func (c *fakeGitHub) GetPullRequest(context.Context, int64, int64) (github.PullR
 }
 
 func (c *fakeGitHub) GetDiff(context.Context, int64, int64, github.DiffRefs) (github.Diff, error) {
-	return github.Diff{}, nil
+	return c.diff, nil
 }
 
 func (c *fakeGitHub) ListPullRequestDiscussions(context.Context, int64, int64) ([]github.Discussion, error) {
@@ -216,4 +217,102 @@ rename to new.go
 	}
 	_, ok := inlineComment(diff, protocol.Finding{Path: "old.go", Line: 1, Side: "LEFT"}, "body")
 	require.False(t, ok)
+}
+
+func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		input, client := publicationFixture(t)
+		bundle := protocol.Bundle{
+			Stage:     protocol.StagePartial,
+			Blocked:   protocol.BlockedChecks{{ID: "F-0002", Summary: "Schema unavailable."}, {ID: "F-0003"}},
+			Counts:    protocol.Counts{Confirmed: 1, Pending: 2},
+			Confirmed: []protocol.Finding{{ID: "F-0001", Path: "service.go", Line: 1, Side: "RIGHT", Title: "Invalid input", Body: "Check input."}},
+		}
+		client.threadSnapshots = [][]github.Discussion{nil}
+		files, _, err := gitdiff.Parse(strings.NewReader("diff --git a/service.go b/service.go\n--- a/service.go\n+++ b/service.go\n@@ -1 +1 @@\n-old\n+new\n"))
+		require.NoError(t, err)
+		client.diff = github.Diff{Files: files}
+		client.loseCreate, client.loseSubmit = true, true
+		marker := lifecycleMarker(input, "partial")
+		if restart {
+			client.review = github.Review{ID: 11, NodeID: "review", User: input.Reviewer, State: "PENDING", CommitID: "head", Body: partialBody(bundle, "en", maxReviewTextBytes) + "\n\n" + marker}
+		}
+		publisher := New(zap.NewNop(), client, github.Host, "")
+		done, err := publisher.Finalize(t.Context(), input)
+		require.NoError(t, err)
+		require.False(t, done)
+		require.NoError(t, publisher.Publish(t.Context(), input, bundle, Options{Success: "CUSTOM"}))
+		if restart {
+			require.Zero(t, client.creates)
+		} else {
+			require.Equal(t, 1, client.creates)
+			require.Len(t, client.draft.Comments, 1)
+			require.Contains(t, client.draft.Comments[0].Body, "Invalid input")
+		}
+		require.Zero(t, client.deletes)
+		require.Equal(t, 1, client.submits)
+		require.Equal(t, "head", client.review.CommitID)
+		require.Contains(t, client.review.Body, "Review incomplete.")
+		require.Contains(t, client.review.Body, "Confirmed findings: 1.")
+		require.Contains(t, client.review.Body, "Schema unavailable.")
+		require.Contains(t, client.review.Body, "One required check could not be completed.")
+		require.NotContains(t, client.review.Body, "CUSTOM")
+		require.True(t, hasTrailingMarker(client.review.Body, marker))
+		done, err = publisher.Finalize(t.Context(), input)
+		require.NoError(t, err)
+		require.True(t, done)
+		client.review.User.ID++
+		done, err = publisher.Finalize(t.Context(), input)
+		require.NoError(t, err)
+		require.False(t, done)
+		client.review.User = input.Reviewer
+		input.PullRequest.AssignmentID++
+		done, err = publisher.Finalize(t.Context(), input)
+		require.NoError(t, err)
+		require.False(t, done)
+	}
+}
+
+func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
+	for _, size := range []int{59000, 63200, 63522, 64000} {
+		input, client := publicationFixture(t)
+		client.threadSnapshots = [][]github.Discussion{nil}
+		finding := strings.Repeat("x", size)
+		bundle := protocol.Bundle{
+			Stage:     protocol.StagePartial,
+			Blocked:   make(protocol.BlockedChecks, 10),
+			Confirmed: []protocol.Finding{{ID: "F-0001", Path: "service.go", Line: 1, Side: "RIGHT", Title: "Invalid input", Body: finding}},
+		}
+		summary := strings.Repeat("s", 512)
+		for i := range bundle.Blocked {
+			bundle.Blocked[i].Summary = summary
+		}
+		publisher := New(zap.NewNop(), client, github.Host, "")
+		opts := Options{}
+		if size == 63522 {
+			opts.Language = "ru"
+		}
+		err := publisher.Publish(t.Context(), input, bundle, opts)
+		if size == 64000 {
+			require.Error(t, err)
+			require.Zero(t, client.creates)
+			continue
+		}
+		require.NoError(t, err)
+		body := client.review.Body
+		require.LessOrEqual(t, len(body), maxReviewTextBytes)
+		require.Contains(t, body, finding)
+		require.True(t, hasTrailingMarker(body, lifecycleMarker(input, "partial")))
+		switch size {
+		case 63522:
+			require.Contains(t, body, "Неполное ревью. Замечаний 1. Проверок осталось 10. Повторите ревью.")
+		case 59000:
+			require.Contains(t, body, "Review incomplete.")
+			require.Contains(t, body, summary)
+			require.Contains(t, body, "Additional unfinished checks:")
+		default:
+			require.NotContains(t, body, summary)
+			require.Contains(t, body, "Unfinished checks: 10.")
+		}
+	}
 }
