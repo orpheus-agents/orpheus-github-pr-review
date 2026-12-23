@@ -58,7 +58,11 @@ def diagnostic(line, ref, statuses):
         code = {"6": 10, "7": 11, "18": 16, "28": 15, "52": 16, "60": 18}.get(curl, 1)
     if status and status not in ("000", "200") and http_error(status) != code:
         return 1
-    if {detail, code} == {11, 15}:
+    # A generic failure to connect gives no cause. An explicit refusal
+    # contradicts curl 28, just as an operation timeout contradicts curl 7.
+    if curl == "28" and detail == 11 and ": " not in message:
+        return 15
+    if curl == "7" and detail == 15 and message.startswith("Failed to connect to "):
         return 15
     if detail and detail != code:
         return 1
