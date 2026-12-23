@@ -13,8 +13,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Message is a public Orpheus error. Raw transport errors and hook output are
-// never placed in review comments.
+// Message contains a public Orpheus error or a localized hook failure reason.
+// Never include raw transport errors or hook output.
 type Failure struct {
 	Notes     review.NoteTemplates
 	Code      string

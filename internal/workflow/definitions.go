@@ -173,11 +173,6 @@ func parseDefinition(content []byte) (Definition, error) {
 	return definition, nil
 }
 
-func (s Set) NotesForRepository(repositoryName string) review.NoteTemplates {
-	definition, _ := s.Select(repositoryName)
-	return definition.Notes
-}
-
 func decodeFrontMatter(content []byte, target any) (string, error) {
 	// Preserve the Markdown body verbatim, including line endings and blank lines.
 	lines := bytes.SplitAfter(content, []byte("\n"))
