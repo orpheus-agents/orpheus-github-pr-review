@@ -303,13 +303,14 @@ func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
 		require.LessOrEqual(t, len(body), maxReviewTextBytes)
 		require.Contains(t, body, finding)
 		require.True(t, hasTrailingMarker(body, lifecycleMarker(input, "partial")))
-		if size == 63522 {
+		switch size {
+		case 63522:
 			require.Contains(t, body, "Неполное ревью. Замечаний 1. Проверок осталось 10. Повторите ревью.")
-		} else if size == 59000 {
+		case 59000:
 			require.Contains(t, body, "Review incomplete.")
 			require.Contains(t, body, summary)
 			require.Contains(t, body, "Additional unfinished checks:")
-		} else {
+		default:
 			require.NotContains(t, body, summary)
 			require.Contains(t, body, "Unfinished checks: 10.")
 		}
