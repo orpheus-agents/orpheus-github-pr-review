@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -122,6 +124,7 @@ echo "$FAIL" >> "$CALLS"
 if [ "$FAIL" = digest ]; then echo unexpected; else exit 10; fi
 `
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0700))
 			cmd := exec.Command("sh", "-c", *contract.Request.Configuration.Hooks.BeforeRun)
 			cmd.Dir = t.TempDir()
 			calls := filepath.Join(dir, "calls")
@@ -134,7 +137,13 @@ if [ "$FAIL" = digest ]; then echo unexpected; else exit 10; fi
 			if tc.command != "changed" {
 				log, err := os.ReadFile(calls)
 				require.NoError(t, err)
-				require.Equal(t, tc.command, strings.TrimSpace(string(log)))
+				attempts := 1
+				switch tc.want {
+				case 10, 11, 15, 16, 17:
+					attempts = 3
+					require.Contains(t, string(exit.Stderr), "before_run: exhausted git ")
+				}
+				require.Equal(t, strings.Repeat(tc.command+"\n", attempts), string(log))
 			}
 		})
 	}
@@ -232,4 +241,97 @@ exit 128
 	require.ErrorAs(t, err, &exit)
 	require.Equal(t, 12, exit.ExitCode(), string(output))
 	require.Contains(t, string(output), "Authentication failed")
+}
+
+func TestBeforeRunGitRetries(t *testing.T) {
+	t.Parallel()
+	input := contractReviewInput()
+	input.PullRequest.DiffRefs.Digest = fmt.Sprintf("%x", sha256.Sum256(nil))
+	contract, err := BuildSessionContract(input, contractOptions())
+	require.NoError(t, err)
+	const success = "clone sleep-2 clone ref sleep-2 ref sleep-5 ref rev-parse cat-file cat-file checkout gh"
+	for _, tc := range []struct {
+		name, trace string
+		exit        int
+	}{
+		{"recover", success, 0},
+		{"exhausted", "clone sleep-2 clone sleep-5 clone", 16},
+		{"denied", "clone sleep-2 clone", 12},
+		{"residue", "clone", 10},
+		{"late-residue", "clone sleep-2", 10},
+		{"changed", "clone ref sleep-2 ref rev-parse", 14},
+		{"cancel", "clone sleep-2", -1},
+		{"sleep-failed", "clone sleep-2", 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bin := t.TempDir()
+			trace := filepath.Join(bin, "trace")
+			git := `#!/bin/sh
+set -eu
+case "$*" in
+  "clone --no-checkout -- $ORPHEUS_GITHUB_CLONE_URL .") op=clone ;;
+  "fetch --no-tags origin +refs/pull/2989/head:refs/remotes/origin/orpheus-pr-2989") op=ref ;;
+  clone*|fetch*) exit 99 ;;
+  *) op=$1 ;;
+esac
+echo "$op" >> "$TRACE"
+attempt=$(grep -cx "$op" "$TRACE")
+case "$SCENARIO:$op:$attempt" in
+  residue:clone:1) echo keep > .partial ;;
+  changed:clone:*) exit 0 ;;
+  changed:rev-parse:*) echo other; exit 0 ;;
+  denied:clone:2) reason="The requested URL returned error: 403" ;;
+  exhausted:clone:2|*:ref:1) reason="The requested URL returned error: 503" ;;
+  exhausted:clone:3|recover:ref:2) reason="Connection reset by peer" ;;
+  *:clone:1) reason="Could not resolve host: example.test" ;;
+  *:rev-parse:*) echo head; exit 0 ;;
+  *) exit 0 ;;
+esac
+echo "fatal: unable to access 'https://example.test/': ${reason:-Could not resolve host: example.test}" >&2
+exit 128
+`
+			sleep := `#!/bin/sh
+echo "sleep-$1" >> "$TRACE"
+case "$SCENARIO" in
+  late-residue) echo keep > .partial ;;
+  cancel) kill -TERM "$HOOK_PID" ;;
+  sleep-failed) echo sleep-output; echo sleep-error >&2; exit 17 ;;
+esac
+`
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "sleep"), []byte(sleep), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(`#!/bin/sh
+echo gh >> "$TRACE"
+`), 0700))
+			cmd := exec.Command("sh", "-c", "export HOOK_PID=$$\n"+*contract.Request.Configuration.Hooks.BeforeRun)
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(hookEnvironment(*contract.Request.Env), "TRACE="+trace, "SCENARIO="+tc.name, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			if tc.exit == 0 {
+				require.NoError(t, err, stderr.String())
+			} else {
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				require.Equal(t, tc.exit, exit.ExitCode(), stderr.String())
+			}
+			require.Empty(t, stdout)
+			got, err := os.ReadFile(trace)
+			require.NoError(t, err)
+			require.Equal(t, strings.Fields(tc.trace), strings.Fields(string(got)))
+			if strings.Contains(tc.name, "residue") {
+				data, err := os.ReadFile(filepath.Join(cmd.Dir, ".partial"))
+				require.NoError(t, err)
+				require.Equal(t, "keep\n", string(data))
+			}
+			if tc.name == "recover" {
+				require.Contains(t, stderr.String(), "before_run: retry git clone 2/3 in 2s\n")
+				require.Contains(t, stderr.String(), "before_run: retry git fetch 3/3 in 5s\n")
+			}
+			require.NotContains(t, stderr.String(), "sleep-error")
+			require.Equal(t, tc.name == "exhausted", strings.Contains(stderr.String(), "before_run: exhausted git"))
+		})
+	}
 }

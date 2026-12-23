@@ -56,6 +56,13 @@ The success template can include `{{ .FindingsCount }}`. In the failure template
 `{{ .Reason }}` gives the public Orpheus error or a safe description of the connector failure.
 A template can opt into a session link with `{{ .SessionURL }}` when available.
 
+During checkout, each `git clone` or `git fetch` gets up to three attempts within the
+original hook timeout. The hook waits 2 seconds and then 5 seconds for transient
+DNS, connection, timeout, interrupted transfer and service availability errors
+(exit codes 10, 11, 15, 16, 17). A failed clone can only restart in an empty directory.
+A permanent error stops retries immediately. The last attempt determines the failure
+reason. Retries never restart the review agent.
+
 For hook failures, the connector reports the cause when it can identify it safely.
 Examples include a Git access denial, a changed PR head and unfinished checks.
 Script exit codes have specific meanings only when the saved workflow ID and
