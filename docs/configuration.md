@@ -60,7 +60,9 @@ For hook failures, the connector reports the cause when it can identify it safel
 Examples include a Git access denial, a changed PR head and unfinished checks.
 Script exit codes have specific meanings only when the saved workflow ID and
 revision match the active workflow. Otherwise the message gives the stage
-and exit code when available. It never includes command output or adds links.
+and exit code when available. Conflicting Git diagnostics, including distinct
+HTTP error statuses with the same meaning, also use this fallback. The reason
+never includes command output or links.
 
 Hook reasons use the current workflow language. `Russian`, `ru` and `ru-*`
 select Russian regardless of case. All other values and missing workflow
