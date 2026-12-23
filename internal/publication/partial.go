@@ -19,8 +19,12 @@ func partialBody(bundle protocol.Bundle, language string, available int) string 
 			return body
 		}
 	}
-	// The publisher still enforces the limit when even the mandatory warning cannot fit.
-	return renderPartial(bundle, language, 0)
+	// Preserve both counts and a retry instruction even when only a short warning fits.
+	// The publisher rejects the review if this minimum exceeds the platform limit.
+	return fmt.Sprintf(review.Localize(language,
+		"⚠️ Review incomplete. Findings: %d. Unfinished checks: %d. Request review again.",
+		"⚠️ Неполное ревью. Замечаний %d. Проверок осталось %d. Повторите ревью."),
+		len(bundle.Confirmed), len(bundle.Blocked))
 }
 
 func renderPartial(bundle protocol.Bundle, language string, limit int) string {
@@ -33,11 +37,7 @@ func renderPartial(bundle protocol.Bundle, language string, limit int) string {
 	} else {
 		fmt.Fprintf(&body, text("Confirmed findings: %d.", "Подтверждённых замечаний — %d."), count)
 	}
-	if limit == 0 {
-		fmt.Fprintf(&body, text("\n\nUnfinished checks: %d.\n", "\n\nНезавершённых проверок — %d.\n"), len(bundle.Blocked))
-	} else {
-		body.WriteString(text("\n\nUnfinished checks\n", "\n\nНезавершённые проверки\n"))
-	}
+	body.WriteString(text("\n\nUnfinished checks\n", "\n\nНезавершённые проверки\n"))
 	for _, check := range bundle.Blocked[:limit] {
 		summary := check.Summary
 		if summary == "" {
@@ -53,7 +53,7 @@ func renderPartial(bundle protocol.Bundle, language string, limit int) string {
 		}
 		body.WriteByte('\n')
 	}
-	if more := len(bundle.Blocked) - limit; limit > 0 && more > 0 {
+	if more := len(bundle.Blocked) - limit; more > 0 {
 		fmt.Fprintf(&body, text("\nAdditional unfinished checks: %d.\n", "\nДругих незавершённых проверок — %d.\n"), more)
 	}
 	body.WriteString(text("\nRequest another review once the checks can run.", "\nПосле устранения препятствий запросите ревью повторно."))

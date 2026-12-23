@@ -274,7 +274,7 @@ func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
 }
 
 func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
-	for _, size := range []int{59000, 63200, 64000} {
+	for _, size := range []int{59000, 63200, 63522, 64000} {
 		input, client := publicationFixture(t)
 		client.threadSnapshots = [][]github.Discussion{nil}
 		finding := strings.Repeat("x", size)
@@ -288,7 +288,11 @@ func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
 			bundle.Blocked[i].Summary = summary
 		}
 		publisher := New(zap.NewNop(), client, github.Host, "")
-		err := publisher.Publish(t.Context(), input, bundle)
+		opts := Options{}
+		if size == 63522 {
+			opts.Language = "ru"
+		}
+		err := publisher.Publish(t.Context(), input, bundle, opts)
 		if size == 64000 {
 			require.Error(t, err)
 			require.Zero(t, client.creates)
@@ -298,9 +302,11 @@ func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
 		body := client.review.Body
 		require.LessOrEqual(t, len(body), maxReviewTextBytes)
 		require.Contains(t, body, finding)
-		require.Contains(t, body, "Review incomplete.")
 		require.True(t, hasTrailingMarker(body, lifecycleMarker(input, "partial")))
-		if size == 59000 {
+		if size == 63522 {
+			require.Contains(t, body, "Неполное ревью. Замечаний 1. Проверок осталось 10. Повторите ревью.")
+		} else if size == 59000 {
+			require.Contains(t, body, "Review incomplete.")
 			require.Contains(t, body, summary)
 			require.Contains(t, body, "Additional unfinished checks:")
 		} else {
