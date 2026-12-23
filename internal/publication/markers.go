@@ -29,7 +29,7 @@ func reviewMarkerParts(body string) (assignment, diff, outcome string, ok bool) 
 		return "", "", "", false
 	}
 	switch parts[2] {
-	case "complete", "failed", "skipped", "stale":
+	case "complete", "partial", "failed", "skipped", "stale":
 		return parts[0], parts[1], parts[2], true
 	default:
 		return "", "", "", false

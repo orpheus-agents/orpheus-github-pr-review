@@ -73,7 +73,7 @@ type threadAction struct {
 	resolved bool
 }
 
-func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle protocol.Bundle, notes ...review.NoteTemplates) error {
+func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle protocol.Bundle, notes ...Options) error {
 	if err := p.ensureCurrent(ctx, input); err != nil {
 		return err
 	}
@@ -90,9 +90,17 @@ func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle prot
 		return classify("load_threads", err)
 	}
 
+	outcome := "complete"
 	body := completionBody(len(bundle.Confirmed))
-	if len(notes) > 0 && notes[0].Success != "" {
-		body, err = review.RenderNote(notes[0].Success, review.NoteData{FindingsCount: len(bundle.Confirmed)})
+	var options Options
+	if len(notes) > 0 {
+		options = notes[0]
+	}
+	if bundle.Stage == protocol.StagePartial {
+		outcome = "partial"
+		body = partialBody(bundle, options.Language)
+	} else if options.Success != "" {
+		body, err = review.RenderNote(options.Success, review.NoteData{FindingsCount: len(bundle.Confirmed)})
 		if err != nil {
 			return classify("invalid_success_note", err)
 		}
@@ -160,7 +168,7 @@ func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle prot
 			resolved: true,
 		})
 	}
-	return p.publish(ctx, input, "complete", draft, actions)
+	return p.publish(ctx, input, outcome, draft, actions)
 }
 
 func (p *Publisher) applyThreadAction(ctx context.Context, input review.Input, draft github.Review, action threadAction) error {

@@ -72,7 +72,7 @@ type reviewPublisherStub struct {
 	calls        int
 	input        review.Input
 	bundle       protocol.Bundle
-	notes        review.NoteTemplates
+	notes        publication.Options
 	err          error
 	errorCalls   int
 	failure      publication.Failure
@@ -99,7 +99,7 @@ func (s *reviewPublisherStub) Discard(context.Context, review.Input) error {
 	return s.err
 }
 
-func (s *reviewPublisherStub) Publish(_ context.Context, input review.Input, bundle protocol.Bundle, notes ...review.NoteTemplates) error {
+func (s *reviewPublisherStub) Publish(_ context.Context, input review.Input, bundle protocol.Bundle, notes ...publication.Options) error {
 	s.calls++
 	s.input = input
 	s.bundle = bundle
@@ -385,6 +385,7 @@ func TestReconcilerValidatesCompletedBundleAgainstImmutableMetadata(t *testing.T
 	input.PullRequest.WebURL = "https://github.example.com/team/repository/pull/2989"
 	contract, err := workflow.BuildSessionContract(input, workflow.Options{
 		WorkflowID:         "retired-workflow",
+		Language:           "ru",
 		Notes:              review.NoteTemplates{Success: "Saved workflow completion: {{ .FindingsCount }}"},
 		Services:           []string{},
 		GitHubHost:         "https://github.example.com",
@@ -397,7 +398,8 @@ func TestReconcilerValidatesCompletedBundleAgainstImmutableMetadata(t *testing.T
 	})
 	require.NoError(t, err)
 	bundle := protocol.Bundle{
-		SchemaVersion:   protocol.SchemaVersion,
+		SchemaVersion:   protocol.BundleVersion,
+		Blocked:         protocol.BlockedChecks{},
 		Stage:           protocol.StageReady,
 		Workflow:        workflow.ProtocolExpected(contract.Metadata).Workflow,
 		Identity:        workflow.ProtocolExpected(contract.Metadata).Identity,
@@ -455,6 +457,7 @@ func TestReconcilerValidatesCompletedBundleAgainstImmutableMetadata(t *testing.T
 	require.Equal(t, input, publisher.input)
 	require.Equal(t, bundle, publisher.bundle)
 	require.Equal(t, "Saved workflow completion: {{ .FindingsCount }}", publisher.notes.Success)
+	require.Equal(t, "ru", publisher.notes.Language)
 	require.Equal(t, 1, logs.FilterMessage("completed GitHub review publication").Len())
 }
 
