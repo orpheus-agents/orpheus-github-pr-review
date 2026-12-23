@@ -89,6 +89,18 @@ func (p *Publisher) Discard(ctx context.Context, input review.Input) error {
 	}, nil)
 }
 
+// Inline comments and thread replies share the total request limit with the review body.
+func reviewBodyLimit(spec github.ReviewDraft, actions []threadAction) int {
+	remaining := maxReviewPayloadBytes
+	for _, comment := range spec.Comments {
+		remaining -= len(comment.Body)
+	}
+	for _, action := range actions {
+		remaining -= len(action.reply) + len(action.marker) + 2
+	}
+	return min(maxReviewTextBytes, remaining)
+}
+
 func (p *Publisher) publish(ctx context.Context, input review.Input, outcome string, spec github.ReviewDraft, actions []threadAction) error {
 	if err := p.ensureCurrent(ctx, input); err != nil {
 		return err
@@ -96,24 +108,18 @@ func (p *Publisher) publish(ctx context.Context, input review.Input, outcome str
 	spec.CommitID = input.PullRequest.DiffRefs.HeadSHA
 	spec.Body = strings.TrimSpace(spec.Body) + "\n\n" + lifecycleMarker(input, outcome)
 
-	size := len(spec.Body)
-	if size > maxReviewTextBytes || len(spec.Comments) > maxInlineComments {
+	if len(spec.Body) > reviewBodyLimit(spec, actions) || len(spec.Comments) > maxInlineComments {
 		return classify("review_payload_too_large", errors.New("GitHub review exceeds its publication limit"))
 	}
 	for _, comment := range spec.Comments {
 		if len(comment.Body) > maxReviewTextBytes {
 			return classify("review_payload_too_large", errors.New("GitHub review comment exceeds its publication limit"))
 		}
-		size += len(comment.Body)
 	}
 	for _, action := range actions {
 		if len(action.reply)+len(action.marker)+2 > maxReviewTextBytes {
 			return classify("review_payload_too_large", errors.New("GitHub review reply exceeds its publication limit"))
 		}
-		size += len(action.reply) + len(action.marker) + 2
-	}
-	if size > maxReviewPayloadBytes {
-		return classify("review_payload_too_large", errors.New("GitHub review payload exceeds its publication limit"))
 	}
 
 	pending, submitted, err := p.reviews(ctx, input)

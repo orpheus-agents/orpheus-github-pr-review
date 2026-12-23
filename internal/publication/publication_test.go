@@ -235,7 +235,7 @@ func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
 		client.loseCreate, client.loseSubmit = true, true
 		marker := lifecycleMarker(input, "partial")
 		if restart {
-			client.review = github.Review{ID: 11, NodeID: "review", User: input.Reviewer, State: "PENDING", CommitID: "head", Body: partialBody(bundle, "en") + "\n\n" + marker}
+			client.review = github.Review{ID: 11, NodeID: "review", User: input.Reviewer, State: "PENDING", CommitID: "head", Body: partialBody(bundle, "en", maxReviewTextBytes) + "\n\n" + marker}
 		}
 		publisher := New(zap.NewNop(), client, github.Host, "")
 		done, err := publisher.Finalize(t.Context(), input)
@@ -270,5 +270,42 @@ func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
 		done, err = publisher.Finalize(t.Context(), input)
 		require.NoError(t, err)
 		require.False(t, done)
+	}
+}
+
+func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
+	for _, size := range []int{59000, 63200, 64000} {
+		input, client := publicationFixture(t)
+		client.threadSnapshots = [][]github.Discussion{nil}
+		finding := strings.Repeat("x", size)
+		bundle := protocol.Bundle{
+			Stage:     protocol.StagePartial,
+			Blocked:   make(protocol.BlockedChecks, 10),
+			Confirmed: []protocol.Finding{{ID: "F-0001", Path: "service.go", Line: 1, Side: "RIGHT", Title: "Invalid input", Body: finding}},
+		}
+		summary := strings.Repeat("s", 512)
+		for i := range bundle.Blocked {
+			bundle.Blocked[i].Summary = summary
+		}
+		publisher := New(zap.NewNop(), client, github.Host, "")
+		err := publisher.Publish(t.Context(), input, bundle)
+		if size == 64000 {
+			require.Error(t, err)
+			require.Zero(t, client.creates)
+			continue
+		}
+		require.NoError(t, err)
+		body := client.review.Body
+		require.LessOrEqual(t, len(body), maxReviewTextBytes)
+		require.Contains(t, body, finding)
+		require.Contains(t, body, "Review incomplete.")
+		require.True(t, hasTrailingMarker(body, lifecycleMarker(input, "partial")))
+		if size == 59000 {
+			require.Contains(t, body, summary)
+			require.Contains(t, body, "Additional unfinished checks:")
+		} else {
+			require.NotContains(t, body, summary)
+			require.Contains(t, body, "Unfinished checks: 10.")
+		}
 	}
 }

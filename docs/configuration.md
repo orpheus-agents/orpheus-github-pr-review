@@ -97,8 +97,11 @@ new request.
 
 If the agent reviewed the pinned diff but could not finish a required check, the review
 includes a warning, the confirmed finding count and up to ten unfinished checks. The warning
-reports how many more checks remain. An unavailable or invalid description gets a generic
-explanation. The warning and fallback use the saved workflow language. Values `ru`, `ru-*`
+reports how many more checks remain. When space is tight, the connector keeps the findings
+and lists only the descriptions that fit in full. Empty or invalid text gets a generic
+explanation. The packing hook must still be able to read each artifact.
+
+The warning and fallback use the saved workflow language. Values `ru`, `ru-*`
 and `Russian` select Russian, regardless of case. Other values select English. The agent
 writes the summaries in the configured language.
 

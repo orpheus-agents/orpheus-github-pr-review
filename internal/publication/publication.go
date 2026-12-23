@@ -98,7 +98,7 @@ func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle prot
 	}
 	if bundle.Stage == protocol.StagePartial {
 		outcome = "partial"
-		body = partialBody(bundle, options.Language)
+		body = ""
 	} else if options.Success != "" {
 		body, err = review.RenderNote(options.Success, review.NoteData{FindingsCount: len(bundle.Confirmed)})
 		if err != nil {
@@ -167,6 +167,11 @@ func (p *Publisher) Publish(ctx context.Context, input review.Input, bundle prot
 			reply: resolution.Body, marker: replyMarker(input, resolution.DiscussionID, resolution.Marker),
 			resolved: true,
 		})
+	}
+	if bundle.Stage == protocol.StagePartial {
+		// Findings without an inline position already occupy space in the body.
+		available := reviewBodyLimit(draft, actions) - len(draft.Body) - len(lifecycleMarker(input, outcome)) - 2
+		draft.Body = partialBody(bundle, options.Language, available) + draft.Body
 	}
 	return p.publish(ctx, input, outcome, draft, actions)
 }

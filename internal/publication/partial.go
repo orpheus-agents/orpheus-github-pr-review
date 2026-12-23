@@ -13,7 +13,17 @@ type Options struct {
 	Language string
 }
 
-func partialBody(bundle protocol.Bundle, language string) string {
+func partialBody(bundle protocol.Bundle, language string, available int) string {
+	for n := min(len(bundle.Blocked), 10); n > 0; n-- {
+		if body := renderPartial(bundle, language, n); len(body) <= available {
+			return body
+		}
+	}
+	// The publisher still enforces the limit when even the mandatory warning cannot fit.
+	return renderPartial(bundle, language, 0)
+}
+
+func renderPartial(bundle protocol.Bundle, language string, limit int) string {
 	text := func(en, ru string) string { return review.Localize(language, en, ru) }
 	var body strings.Builder
 	count := len(bundle.Confirmed)
@@ -23,9 +33,12 @@ func partialBody(bundle protocol.Bundle, language string) string {
 	} else {
 		fmt.Fprintf(&body, text("Confirmed findings: %d.", "Подтверждённых замечаний — %d."), count)
 	}
-	body.WriteString(text("\n\nUnfinished checks\n", "\n\nНезавершённые проверки\n"))
-	const limit = 10
-	for _, check := range bundle.Blocked[:min(len(bundle.Blocked), limit)] {
+	if limit == 0 {
+		fmt.Fprintf(&body, text("\n\nUnfinished checks: %d.\n", "\n\nНезавершённых проверок — %d.\n"), len(bundle.Blocked))
+	} else {
+		body.WriteString(text("\n\nUnfinished checks\n", "\n\nНезавершённые проверки\n"))
+	}
+	for _, check := range bundle.Blocked[:limit] {
 		summary := check.Summary
 		if summary == "" {
 			summary = text("One required check could not be completed.", "Одну из обязательных проверок не удалось завершить.")
@@ -40,7 +53,7 @@ func partialBody(bundle protocol.Bundle, language string) string {
 		}
 		body.WriteByte('\n')
 	}
-	if more := len(bundle.Blocked) - limit; more > 0 {
+	if more := len(bundle.Blocked) - limit; limit > 0 && more > 0 {
 		fmt.Fprintf(&body, text("\nAdditional unfinished checks: %d.\n", "\nДругих незавершённых проверок — %d.\n"), more)
 	}
 	body.WriteString(text("\nRequest another review once the checks can run.", "\nПосле устранения препятствий запросите ревью повторно."))
