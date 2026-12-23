@@ -49,13 +49,23 @@ update the list.
 | `profile`, `model` | Orpheus profile and optional model override |
 | `sandbox_template` | Orpheus sandbox template |
 | `services` | Explicit sandbox service codes, such as `[github]` |
-| `language` | Optional language for agent-authored reviews, such as `en` |
+| `language` | Optional language for agent-authored reviews and hook failure reasons, such as `en` |
 | `notes.success`, `notes.fail` | Optional Markdown templates for visible outcomes |
 
 The success template can include `{{ .FindingsCount }}`. In the failure template,
 `{{ .Reason }}` gives the public Orpheus error or a safe description of the connector failure.
-`{{ .SessionURL }}` links to the session when available. The connector keeps the chosen templates
-with the session so restarts publish the same outcome.
+A template can opt into a session link with `{{ .SessionURL }}` when available.
+
+For hook failures, the connector reports the cause when it can identify it safely.
+Examples include a Git access denial, a changed PR head and unfinished checks.
+Script exit codes have specific meanings only when the saved workflow ID and
+revision match the active workflow. Otherwise the message gives the stage
+and exit code when available. It never includes command output or adds links.
+
+Hook reasons use the current workflow language. `Russian`, `ru` and `ru-*`
+select Russian regardless of case. All other values and missing workflow
+matches select English. When recovering a session, the connector keeps the
+original note template even if the workflow language has changed.
 
 ## Request a review
 

@@ -79,12 +79,15 @@ func New(cfg config.Config) (*App, error) {
 			return workflow.BuildSessionContract(input, definition.Options(contractOptions))
 		},
 		connector.ReconcilerConfig{
-			NotesForRepository: workflows.NotesForRepository,
-			MatchesWorkflow:    func(repositoryName string) bool { _, ok := workflows.Select(repositoryName); return ok },
-			WorkerCount:        cfg.ReconcileWorkerCount,
-			QueueCapacity:      cfg.ReconcileQueueCapacity,
-			MaxConcurrent:      cfg.MaxConcurrentReviews,
-			Publisher:          publication.New(logger, gitHubClient, github.Host, cfg.Orpheus.WebBaseURL),
+			OptionsForRepository: func(repositoryName string) workflow.Options {
+				definition, _ := workflows.Select(repositoryName)
+				return definition.Options(contractOptions)
+			},
+			MatchesWorkflow: func(repositoryName string) bool { _, ok := workflows.Select(repositoryName); return ok },
+			WorkerCount:     cfg.ReconcileWorkerCount,
+			QueueCapacity:   cfg.ReconcileQueueCapacity,
+			MaxConcurrent:   cfg.MaxConcurrentReviews,
+			Publisher:       publication.New(logger, gitHubClient, github.Host, cfg.Orpheus.WebBaseURL),
 		},
 	)
 	watcher := connector.NewWatcher(logger, gitHubClient, reconciler, connector.WatcherConfig{

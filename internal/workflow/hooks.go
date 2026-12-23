@@ -21,65 +21,73 @@ umask 077
 for command_name in git gh python3 base64 gzip sha256sum; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "before_run: required command is unavailable: $command_name" >&2
-    exit 2
+    exit 1
   }
 done
 
+git_transfer() {
+  python3 -I - "$@" <<'ORPHEUS_GIT_TRANSFER'
+%s
+ORPHEUS_GIT_TRANSFER
+}
+
 if [ ! -d .git ]; then
-  git clone --no-checkout -- "$ORPHEUS_GITHUB_CLONE_URL" . 1>&2
+  git_transfer clone --no-checkout -- "$ORPHEUS_GITHUB_CLONE_URL" . 1>&2
 else
-  test "$(git remote get-url origin)" = "$ORPHEUS_GITHUB_CLONE_URL" || {
+  origin=$(git remote get-url origin) || exit 1
+  test "$origin" = "$ORPHEUS_GITHUB_CLONE_URL" || {
     echo "before_run: existing checkout origin does not match contract" >&2
-    exit 2
+    exit 1
   }
 fi
 
-git fetch --no-tags origin "+refs/pull/$ORPHEUS_GITHUB_PR_NUMBER/head:refs/remotes/origin/orpheus-pr-$ORPHEUS_GITHUB_PR_NUMBER" 1>&2
-test "$(git rev-parse "refs/remotes/origin/orpheus-pr-$ORPHEUS_GITHUB_PR_NUMBER^{commit}")" = "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" || {
+git_transfer fetch --no-tags origin "+refs/pull/$ORPHEUS_GITHUB_PR_NUMBER/head:refs/remotes/origin/orpheus-pr-$ORPHEUS_GITHUB_PR_NUMBER" 1>&2
+head_sha=$(git rev-parse "refs/remotes/origin/orpheus-pr-$ORPHEUS_GITHUB_PR_NUMBER^{commit}") || exit 1
+test "$head_sha" = "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" || {
   echo "before_run: pull request ref does not match pinned head SHA" >&2
-  exit 2
+  exit 14
 }
 
-git cat-file -e "$ORPHEUS_GITHUB_DIFF_BASE_SHA^{commit}"
-git cat-file -e "$ORPHEUS_GITHUB_DIFF_HEAD_SHA^{commit}"
-git checkout --detach "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" 1>&2
+git cat-file -e "$ORPHEUS_GITHUB_DIFF_BASE_SHA^{commit}" || exit 1
+git cat-file -e "$ORPHEUS_GITHUB_DIFF_HEAD_SHA^{commit}" || exit 1
+git checkout --detach "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" 1>&2 || exit 1
 
 helper_path='%s'
 helper_dir=${helper_path%%/review-pack}
-mkdir -p "$helper_dir" "$ORPHEUS_GITHUB_REVIEW_DIR/findings" "$ORPHEUS_GITHUB_REVIEW_DIR/confirmed" "$ORPHEUS_GITHUB_REVIEW_DIR/rejected" "$ORPHEUS_GITHUB_REVIEW_DIR/recommendations" "$ORPHEUS_GITHUB_REVIEW_DIR/resolutions" "$ORPHEUS_GITHUB_REVIEW_DIR/tmp"
+mkdir -p "$helper_dir" "$ORPHEUS_GITHUB_REVIEW_DIR/findings" "$ORPHEUS_GITHUB_REVIEW_DIR/confirmed" "$ORPHEUS_GITHUB_REVIEW_DIR/rejected" "$ORPHEUS_GITHUB_REVIEW_DIR/recommendations" "$ORPHEUS_GITHUB_REVIEW_DIR/resolutions" "$ORPHEUS_GITHUB_REVIEW_DIR/tmp" || exit 1
 if [ ! -f "$helper_path" ]; then
   helper_tmp="$helper_path.tmp.$$"
   trap 'rm -f "$helper_tmp"' EXIT HUP INT TERM
-  printf '%%s' '%s' | base64 -d | gzip -d >"$helper_tmp"
+  printf '%%s' '%s' | base64 -d | gzip -d >"$helper_tmp" || exit 1
   test "$(sha256sum "$helper_tmp" | cut -d ' ' -f 1)" = '%s' || {
     echo "before_run: installed helper digest mismatch" >&2
-    exit 2
+    exit 1
   }
-  chmod 0500 "$helper_tmp"
-  mv "$helper_tmp" "$helper_path"
+  chmod 0500 "$helper_tmp" || exit 1
+  mv "$helper_tmp" "$helper_path" || exit 1
   trap - EXIT HUP INT TERM
 fi
 test "$(sha256sum "$helper_path" | cut -d ' ' -f 1)" = '%s' || {
   echo "before_run: helper digest mismatch" >&2
-  exit 2
+  exit 1
 }
 
 
 diff_tmp="$ORPHEUS_GITHUB_REVIEW_DIR/diff.patch.tmp.$$"
 trap 'rm -f "$diff_tmp"' EXIT HUP INT TERM
 gh api --hostname github.com -H 'Accept: application/vnd.github.diff' -H 'X-GitHub-Api-Version: 2022-11-28' \
-  "repos/$ORPHEUS_GITHUB_REPOSITORY/pulls/$ORPHEUS_GITHUB_PR_NUMBER" >"$diff_tmp"
+  "repos/$ORPHEUS_GITHUB_REPOSITORY/pulls/$ORPHEUS_GITHUB_PR_NUMBER" >"$diff_tmp" || exit 1
 test "$(sha256sum "$diff_tmp" | cut -d ' ' -f 1)" = "$ORPHEUS_GITHUB_DIFF_DIGEST" || {
   echo "before_run: GitHub diff does not match the pinned digest" >&2
-  exit 2
+  exit 1
 }
-mv "$diff_tmp" "$ORPHEUS_GITHUB_REVIEW_DIR/diff.patch"
+mv "$diff_tmp" "$ORPHEUS_GITHUB_REVIEW_DIR/diff.patch" || exit 1
 trap - EXIT HUP INT TERM
 
 contract_tmp="$ORPHEUS_GITHUB_REVIEW_DIR/contract.json.tmp.$$"
 trap 'rm -f "$contract_tmp"' EXIT HUP INT TERM
-printf '%%s' '%s' | base64 -d >"$contract_tmp"
-mv "$contract_tmp" "$ORPHEUS_GITHUB_REVIEW_DIR/contract.json"
+printf '%%s' '%s' | base64 -d >"$contract_tmp" || exit 1
+mv "$contract_tmp" "$ORPHEUS_GITHUB_REVIEW_DIR/contract.json" || exit 1
 trap - EXIT HUP INT TERM
 `
 	afterRunTemplate = `#!/bin/sh
@@ -87,13 +95,13 @@ set -eu
 helper_path='%s'
 test -f "$helper_path" || {
   echo "after_run: review helper is missing" >&2
-  exit 2
+  exit 1
 }
 test "$(sha256sum "$helper_path" | cut -d ' ' -f 1)" = '%s' || {
   echo "after_run: review helper digest mismatch" >&2
-  exit 2
+  exit 1
 }
-exec python3 "$helper_path" "$ORPHEUS_GITHUB_REVIEW_DIR"
+exec python3 -I "$helper_path" "$ORPHEUS_GITHUB_REVIEW_DIR"
 `
 )
 
@@ -122,6 +130,7 @@ func renderHooks(metadata MetadataV1, cloneURL string, pullRequestNumber int64, 
 	helperPath := helperRoot + "/" + helperHex + "/review-pack"
 	beforeRun := fmt.Sprintf(
 		beforeRunTemplate,
+		gitTransfer,
 		helperPath,
 		helperPayload,
 		helperHex,
