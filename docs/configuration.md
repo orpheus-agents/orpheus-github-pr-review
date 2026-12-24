@@ -18,10 +18,18 @@ Set the connector environment:
 | `MAX_CONCURRENT_REVIEWS` | Maximum number of active reviews. Defaults to 4. |
 
 Run one connector process per Orpheus instance and reviewer identity.
-Use Orpheus v0.24.0 or later. Upgrade the connector with the core so active review
-recovery can read the service references returned by session and run endpoints.
-Workflow services still use codes. The connector can run as a binary or as the
-`retailcrm/orpheus-github-pr-review:0.5.0` image. Mount the workflow directory read-only.
+Upgrade Orpheus to v0.27.0 or later before updating the connector. If the core
+still uses `[services.*]` in TOML, follow the
+[service migration guide](https://github.com/orpheus-agents/orpheus/blob/v0.27.0/docs/services.md#upgrading).
+The API and worker reject those sections at startup.
+
+Active review recovery excludes agent instructions, hook settings and final
+messages from each session list page. It reads each latest run separately.
+
+Run the connector as a binary or use Docker. For Docker, take the
+[Compose example](../examples/compose.yaml) from a release tag after its
+[image](https://hub.docker.com/r/retailcrm/orpheus-github-pr-review/tags)
+has been published. Mount the workflow directory read-only.
 
 ## Sandbox
 
