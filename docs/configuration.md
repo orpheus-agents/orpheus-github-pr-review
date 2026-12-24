@@ -18,10 +18,10 @@ Set the connector environment:
 | `MAX_CONCURRENT_REVIEWS` | Maximum number of active reviews. Defaults to 4. |
 
 Run one connector process per Orpheus instance and reviewer identity.
-Use Orpheus v0.24.0 or later. Upgrade the connector with the core so active review
-recovery can read the service references returned by session and run endpoints.
-Workflow services still use codes. The connector can run as a binary or as the
-`retailcrm/orpheus-github-pr-review:0.5.0` image. Mount the workflow directory read-only.
+Use Orpheus v0.27.0 or later. Active review recovery excludes agent instructions,
+hook settings and final messages from each session list page. It reads each latest
+run separately. Run the connector as a binary or use the
+`retailcrm/orpheus-github-pr-review:0.8.2` image. Mount the workflow directory read-only.
 
 ## Sandbox
 
