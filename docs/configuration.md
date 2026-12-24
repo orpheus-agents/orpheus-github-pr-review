@@ -73,9 +73,10 @@ Keep HTTPS access to GitHub available throughout the review for commands such
 as `git blame` that need older file contents.
 
 A server that ignores the filter sends a full copy. An existing checkout retains
-its clone mode. Reuse requires a clean index and worktree. The hook checks tracked
-changes before switching HEAD and after expanding a sparse checkout. It stops if
-Git still hides tracked paths. Use a fresh workspace if you need to keep local edits.
+its clone mode. Before switching HEAD, the hook checks for tracked changes,
+`assume-unchanged` entries and `skip-worktree` flags outside sparse checkout.
+After expanding a sparse checkout, it checks that tracked files are clean
+and visible. Use a fresh workspace if you need to keep local edits.
 
 Compare total preparation time for the same PR revision in separate
 empty workspaces. Extra requests can slow down small repositories.
