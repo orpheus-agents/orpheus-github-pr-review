@@ -19,11 +19,11 @@ func partialBody(bundle protocol.Bundle, language string, available int) string 
 			return body
 		}
 	}
-	// Preserve both counts and a retry instruction even when only a short warning fits.
+	// Preserve both counts even when only a short warning fits.
 	// The publisher rejects the review if this minimum exceeds the platform limit.
 	return fmt.Sprintf(review.Localize(language,
-		"⚠️ Review incomplete. Findings: %d. Unfinished checks: %d. Request review again.",
-		"⚠️ Неполное ревью. Замечаний %d. Проверок осталось %d. Повторите ревью."),
+		"⚠️ Review incomplete. Findings: %d. Unfinished checks: %d.",
+		"⚠️ Неполное ревью. Замечаний %d. Проверок осталось %d."),
 		len(bundle.Confirmed), len(bundle.Blocked))
 }
 
@@ -56,6 +56,5 @@ func renderPartial(bundle protocol.Bundle, language string, limit int) string {
 	if more := len(bundle.Blocked) - limit; more > 0 {
 		fmt.Fprintf(&body, text("\nAdditional unfinished checks: %d.\n", "\nДругих незавершённых проверок — %d.\n"), more)
 	}
-	body.WriteString(text("\nRequest another review once the checks can run.", "\nПосле устранения препятствий запросите ревью повторно."))
-	return body.String()
+	return strings.TrimSuffix(body.String(), "\n")
 }

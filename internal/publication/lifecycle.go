@@ -167,7 +167,12 @@ func (p *Publisher) publish(ctx context.Context, input review.Input, outcome str
 		return err
 	}
 	repo, number := input.PullRequest.RepositoryID, input.PullRequest.Number
-	if err := p.client.SubmitReview(ctx, repo, number, pending.ID, pending.Body); err != nil {
+	body := pending.Body
+	if outcome == "partial" {
+		// A recovered draft may still contain the old instruction to request another review.
+		body = spec.Body
+	}
+	if err := p.client.SubmitReview(ctx, repo, number, pending.ID, body); err != nil {
 		_, done, readErr := p.reviews(ctx, input)
 		if readErr != nil {
 			return classify("confirm_submitted_review", errors.Join(errPublicationUnconfirmed, readErr))
