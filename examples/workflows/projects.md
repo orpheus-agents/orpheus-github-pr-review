@@ -4,6 +4,7 @@ repositories: [team/api, team/web, other-team/api]
 profile: review
 sandbox_template: github-review
 services: [github, redmine]
+git_clone_filter: "blob:none"
 language: de
 notes:
   success: "✅ Prüfung abgeschlossen. Bestätigte Befunde: {{ .FindingsCount }}."

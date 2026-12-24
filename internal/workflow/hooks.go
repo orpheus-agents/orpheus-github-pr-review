@@ -25,8 +25,9 @@ for command_name in git gh python3 base64 gzip sha256sum; do
   }
 done
 
+partial_clone=%t
 git_transfer_once() {
-  python3 -I - "$@" <<'ORPHEUS_GIT_TRANSFER'
+  python3 -I - "$partial_clone" "$attempt" "$@" <<'ORPHEUS_GIT_TRANSFER'
 %s
 ORPHEUS_GIT_TRANSFER
 }
@@ -60,14 +61,19 @@ git_transfer() {
   done
 }
 
-if [ ! -d .git ]; then
-  git_transfer clone --no-checkout -- "$ORPHEUS_GITHUB_CLONE_URL" . 1>&2
-else
+# A linked worktree has a .git file pointing at its Git directory.
+reused=false
+if [ -d .git ] || { [ "$partial_clone" = true ] && [ -f .git ]; }; then
+  reused=true
   origin=$(git remote get-url origin) || exit 1
   test "$origin" = "$ORPHEUS_GITHUB_CLONE_URL" || {
     echo "before_run: existing checkout origin does not match contract" >&2
     exit 1
   }
+elif [ "$partial_clone" = true ]; then
+  git_transfer clone --filter=blob:none --no-checkout -- "$ORPHEUS_GITHUB_CLONE_URL" . 1>&2
+else
+  git_transfer clone --no-checkout -- "$ORPHEUS_GITHUB_CLONE_URL" . 1>&2
 fi
 
 git_transfer fetch --no-tags origin "+refs/pull/$ORPHEUS_GITHUB_PR_NUMBER/head:refs/remotes/origin/orpheus-pr-$ORPHEUS_GITHUB_PR_NUMBER" 1>&2
@@ -79,7 +85,45 @@ test "$head_sha" = "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" || {
 
 git cat-file -e "$ORPHEUS_GITHUB_DIFF_BASE_SHA^{commit}" || exit 1
 git cat-file -e "$ORPHEUS_GITHUB_DIFF_HEAD_SHA^{commit}" || exit 1
-git checkout --detach "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" 1>&2 || exit 1
+if [ "$partial_clone" = true ]; then
+  # Switching HEAD can hide staged changes that match the incoming commit.
+  require_clean_checkout() {
+    changes=$(git status --porcelain --untracked-files=no 2>/dev/null) || exit 1
+    test -z "$changes" || {
+      echo "before_run: existing checkout has tracked changes" >&2
+      exit 1
+    }
+  }
+  if [ "$reused" = true ]; then
+    index_path=$(git rev-parse --git-path index) || exit 1
+    # A previous clone --no-checkout may not have created an index yet.
+    if [ -f "$index_path" ]; then require_clean_checkout; fi
+  fi
+  git_transfer checkout --detach "$ORPHEUS_GITHUB_DIFF_HEAD_SHA"
+  # A reused repository can hide tracked files even after a successful checkout.
+  sparse=$(git config --bool --default=false core.sparseCheckout) || exit 1
+  if [ "$sparse" = true ]; then
+    git_transfer sparse-checkout disable
+  fi
+  if [ "$reused" = true ]; then
+    require_clean_checkout
+    # Status ignores manually hidden paths even with sparse checkout disabled.
+    if ! python3 -I - 2>/dev/null <<'ORPHEUS_CHECK_INDEX'
+import subprocess
+import sys
+
+entries = subprocess.check_output(["git", "ls-files", "-v", "-z"]).split(b"\0")
+sys.exit(any(entry.startswith(b"S ") or entry[:1].islower() for entry in entries))
+ORPHEUS_CHECK_INDEX
+    then
+      echo "before_run: existing checkout has hidden tracked paths" >&2
+      exit 1
+    fi
+  fi
+  git_transfer diff --no-ext-diff --no-textconv --binary --full-index --end-of-options "$ORPHEUS_GITHUB_DIFF_BASE_SHA...$ORPHEUS_GITHUB_DIFF_HEAD_SHA" --
+else
+  git checkout --detach "$ORPHEUS_GITHUB_DIFF_HEAD_SHA" 1>&2 || exit 1
+fi
 
 helper_path='%s'
 helper_dir=${helper_path%%/review-pack}
@@ -140,7 +184,7 @@ type renderedHooks struct {
 	HelperSHA256 string
 }
 
-func renderHooks(metadata MetadataV1, cloneURL string, pullRequestNumber int64, timeoutSeconds int) (renderedHooks, error) {
+func renderHooks(metadata MetadataV1, cloneURL string, pullRequestNumber int64, options Options) (renderedHooks, error) {
 	contractJSON, err := json.Marshal(metadata)
 	if err != nil {
 		return renderedHooks{}, fmt.Errorf("encode hook contract: %w", err)
@@ -159,6 +203,7 @@ func renderHooks(metadata MetadataV1, cloneURL string, pullRequestNumber int64, 
 	helperPath := helperRoot + "/" + helperHex + "/review-pack"
 	beforeRun := fmt.Sprintf(
 		beforeRunTemplate,
+		options.GitCloneFilter == blobNone,
 		gitTransfer,
 		helperPath,
 		helperPayload,
@@ -172,7 +217,7 @@ func renderHooks(metadata MetadataV1, cloneURL string, pullRequestNumber int64, 
 		Hooks: orpheus.HooksInput{
 			BeforeRun:      new(beforeRun),
 			AfterRun:       new(afterRun),
-			TimeoutSeconds: new(timeoutSeconds),
+			TimeoutSeconds: new(options.HookTimeoutSeconds),
 		},
 		Environment: map[string]string{
 			"ORPHEUS_GITHUB_CLONE_URL":     cloneURL,

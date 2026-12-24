@@ -57,6 +57,7 @@ update the list.
 | `profile`, `model` | Orpheus profile and optional model override |
 | `sandbox_template` | Orpheus sandbox template |
 | `services` | Explicit sandbox service codes, such as `[github]` |
+| `git_clone_filter` | Optional. Only `"blob:none"` is valid. Omit for a new full clone. |
 | `language` | Optional language for agent-authored reviews and hook failure reasons, such as `en` |
 | `notes.success`, `notes.fail` | Optional Markdown templates for visible outcomes |
 
@@ -64,8 +65,24 @@ The success template can include `{{ .FindingsCount }}`. In the failure template
 `{{ .Reason }}` gives the public Orpheus error or a safe description of the connector failure.
 A template can opt into a session link with `{{ .SessionURL }}` when available.
 
+For large repositories, set `git_clone_filter: "blob:none"` in the workflow.
+Git fetches the commit history and trees first. The hook checks out all files at
+the pinned head and reads the local three-dot diff before the agent starts.
+The agent still reviews the GitHub API patch verified against its pinned digest.
+Keep HTTPS access to GitHub available throughout the review for commands such
+as `git blame` that need older file contents.
+
+A server that ignores the filter sends a full copy. An existing checkout retains
+its clone mode. Reuse requires a clean index and worktree. The hook checks tracked
+changes before switching HEAD and after expanding a sparse checkout. It stops if
+Git still hides tracked paths. Use a fresh workspace if you need to keep local edits.
+
+Compare total preparation time for the same PR revision in separate
+empty workspaces. Extra requests can slow down small repositories.
+
 During checkout, each `git clone` or `git fetch` gets up to three attempts within the
-original hook timeout. The hook waits 2 seconds and then 5 seconds for transient
+original hook timeout. With the filter enabled, checkout and local diff preparation
+use the same retry policy. The hook waits 2 seconds and then 5 seconds for transient
 DNS, connection, timeout, interrupted transfer and service availability errors
 (exit codes 10, 11, 15, 16, 17). A failed clone can only restart in an empty directory.
 A permanent error stops retries immediately. The last attempt determines the failure

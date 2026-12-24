@@ -387,7 +387,7 @@ func TestRenderedHooksPreparePinnedCheckoutAndProduceBundle(t *testing.T) {
 	contract, err := BuildSessionContract(input, contractOptions())
 	require.NoError(t, err)
 	// Exercise the hook commands against a local repository without network authentication.
-	hooks, err := renderHooks(contract.Metadata, origin, input.PullRequest.Number, contractOptions().HookTimeoutSeconds)
+	hooks, err := renderHooks(contract.Metadata, origin, input.PullRequest.Number, contractOptions())
 	require.NoError(t, err)
 
 	before := exec.Command("sh", "-c", *hooks.Hooks.BeforeRun)
