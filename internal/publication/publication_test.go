@@ -56,7 +56,8 @@ func (c *fakeGitHub) CreateReview(_ context.Context, _, _ int64, draft github.Re
 	return c.review, nil
 }
 
-func (c *fakeGitHub) SubmitReview(context.Context, int64, int64, int64, string) error {
+func (c *fakeGitHub) SubmitReview(_ context.Context, _, _, _ int64, body string) error {
+	c.review.Body = body
 	c.submits++
 	c.review.State = "COMMENTED"
 	c.current.AssignmentID = 0
@@ -235,7 +236,7 @@ func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
 		client.loseCreate, client.loseSubmit = true, true
 		marker := lifecycleMarker(input, "partial")
 		if restart {
-			client.review = github.Review{ID: 11, NodeID: "review", User: input.Reviewer, State: "PENDING", CommitID: "head", Body: partialBody(bundle, "en", maxReviewTextBytes) + "\n\n" + marker}
+			client.review = github.Review{ID: 11, NodeID: "review", User: input.Reviewer, State: "PENDING", CommitID: "head", Body: partialBody(bundle, "en", maxReviewTextBytes) + "\n\nRequest another review once the checks can run.\n\n" + marker}
 		}
 		publisher := New(zap.NewNop(), client, github.Host, "")
 		done, err := publisher.Finalize(t.Context(), input)
@@ -255,6 +256,7 @@ func TestPartialReviewRecoversDraftAndLostResponses(t *testing.T) {
 		require.Contains(t, client.review.Body, "Review incomplete.")
 		require.Contains(t, client.review.Body, "Confirmed findings: 1.")
 		require.Contains(t, client.review.Body, "Schema unavailable.")
+		require.NotContains(t, client.review.Body, "Request another review")
 		require.Contains(t, client.review.Body, "One required check could not be completed.")
 		require.NotContains(t, client.review.Body, "CUSTOM")
 		require.True(t, hasTrailingMarker(client.review.Body, marker))
