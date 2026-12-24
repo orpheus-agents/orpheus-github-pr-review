@@ -26,8 +26,10 @@ The API and worker reject those sections at startup.
 Active review recovery excludes agent instructions, hook settings and final
 messages from each session list page. It reads each latest run separately.
 
-Run the connector as a binary or use the
-`retailcrm/orpheus-github-pr-review:0.8.2` image. Mount the workflow directory read-only.
+Run the connector as a binary or use Docker. For Docker, take the
+[Compose example](../examples/compose.yaml) from a release tag after its
+[image](https://hub.docker.com/r/retailcrm/orpheus-github-pr-review/tags)
+has been published. Mount the workflow directory read-only.
 
 ## Sandbox
 
