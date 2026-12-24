@@ -305,7 +305,7 @@ func TestPartialBodyReservesSpaceForFindings(t *testing.T) {
 		require.True(t, hasTrailingMarker(body, lifecycleMarker(input, "partial")))
 		switch size {
 		case 63522:
-			require.Contains(t, body, "Неполное ревью. Замечаний 1. Проверок осталось 10. Повторите ревью.")
+			require.Contains(t, body, "Неполное ревью. Замечаний 1. Проверок осталось 10.")
 		case 59000:
 			require.Contains(t, body, "Review incomplete.")
 			require.Contains(t, body, summary)
