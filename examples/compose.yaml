@@ -1,6 +1,6 @@
 services:
   review:
-    image: retailcrm/orpheus-github-pr-review:0.8.2
+    image: retailcrm/orpheus-github-pr-review:0.9.0
     init: true
     env_file: .env
     environment:
