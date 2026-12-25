@@ -108,6 +108,9 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 
 // Catalog bodies and transport errors can include sensitive data.
 func catalogFailure(err error) (reason string, retry bool) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "catalog lookup timed out; selection not verified", true
+	}
 	if errors.Is(err, http.ErrSchemeMismatch) {
 		return "Orpheus URL scheme does not match the endpoint", false
 	}

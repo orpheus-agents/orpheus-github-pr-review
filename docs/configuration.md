@@ -30,7 +30,9 @@ Each distinct pair is checked once per pass, with up to four concurrent requests
 and a 1 MiB limit per decoded catalog response. HTTP_TIMEOUT_SECONDS bounds the
 entire pass. Retries rotate the starting batch. After a permanent error,
 the remaining checks share the time left to collect more diagnostics. Increase it for large workflow sets.
-The connector reports invalid selections together and exits with status 1.
+The connector reports all confirmed invalid selections together and exits
+with status 1. A timed-out lookup cannot establish compatibility. Check the
+reported workflow again after the catalog recovers.
 During a temporary outage it retries after five seconds. SIGTERM interrupts
 the wait.
 

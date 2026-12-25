@@ -244,7 +244,7 @@ func parseBaseURL(name, value string) (string, error) {
 	if parsed.Hostname() == "" {
 		return "", fmt.Errorf("%s must include a host", name)
 	}
-	if port := parsed.Port(); port != "" || strings.HasSuffix(parsed.Host, ":") {
+	if port := parsed.Port(); port != "" {
 		n, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || n == 0 {
 			return "", fmt.Errorf("%s must use a valid TCP port", name)

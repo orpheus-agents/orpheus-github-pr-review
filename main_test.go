@@ -100,7 +100,7 @@ func TestFailuresEmitJSONAndExitOne(t *testing.T) {
 		},
 		{
 			name:      "runtime failure",
-			env:       []string{"LOG_LEVEL=debug"},
+			env:       []string{"LOG_LEVEL=debug", "ORPHEUS_WEB_BASE_URL=https://web.example.com:"},
 			msg:       "application failed",
 			errorText: "resolve authenticated GitHub reviewer:",
 			workflows: true,

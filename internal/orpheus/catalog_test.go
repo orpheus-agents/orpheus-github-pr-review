@@ -315,7 +315,7 @@ func TestCatalogReservesTimeForQueuedWorkflows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for attempt := range 6 {
 			retry, err := c.CheckWorkflows(t.Context(), time.Second, attempt, workflows)
-			if retry || err == nil || strings.Count(err.Error(), "profile_not_found") != 2 {
+			if retry || err == nil || strings.Count(err.Error(), "profile_not_found") != 2 || strings.Count(err.Error(), "selection not verified") != 4 {
 				t.Fatal(retry, err)
 			}
 		}
