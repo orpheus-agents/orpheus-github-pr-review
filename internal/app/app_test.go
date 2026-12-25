@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type serviceStub struct {
@@ -178,10 +179,11 @@ func TestCatalogWaitBeforeStartingServices(t *testing.T) {
 			start := time.Now()
 			var calls int
 			started := make(chan struct{}, 1)
-			app := App{logger: zap.NewNop(), shutdownTimeout: time.Second,
+			logs, entries := observer.New(zap.ErrorLevel)
+			app := App{logger: zap.New(logs), shutdownTimeout: time.Second,
 				checkWorkflows: func(context.Context, int) (bool, error) {
 					calls++
-					if calls == 1 {
+					if calls <= 2 {
 						return true, errors.New("temporary outage")
 					}
 					return false, nil
@@ -196,17 +198,19 @@ func TestCatalogWaitBeforeStartingServices(t *testing.T) {
 			synctest.Wait()
 			require.Empty(t, started)
 			if !shutdown {
-				time.Sleep(5 * time.Second)
+				time.Sleep(10 * time.Second)
 				synctest.Wait()
 				require.Len(t, started, 1)
 			}
 			cancel()
 			require.NoError(t, <-done)
+			require.Equal(t, 1, entries.Len())
+			require.Equal(t, "waiting for Orpheus catalogs", entries.All()[0].Message)
 			if shutdown {
 				require.Equal(t, 1, calls)
 				require.Zero(t, time.Since(start))
 			} else {
-				require.Equal(t, 2, calls)
+				require.Equal(t, 3, calls)
 			}
 		}
 	})

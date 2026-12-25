@@ -123,7 +123,11 @@ func (a *App) Run(ctx context.Context) error {
 		if !retry {
 			return fmt.Errorf("validate workflows: %w", err)
 		}
-		a.logger.Warn("waiting for Orpheus catalogs", zap.Error(err))
+		level := zap.WarnLevel
+		if attempt == 0 {
+			level = zap.ErrorLevel
+		}
+		a.logger.Log(level, "waiting for Orpheus catalogs", zap.Error(err))
 		select {
 		case <-ctx.Done():
 			return nil
