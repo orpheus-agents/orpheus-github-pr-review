@@ -109,7 +109,7 @@ func TestRunStartsAndStopsAllServices(t *testing.T) {
 		}
 	}
 	application := &App{
-		checkWorkflows: func(context.Context) (bool, error) { return false, nil },
+		checkWorkflows: func(context.Context, int) (bool, error) { return false, nil },
 		logger:         zap.NewNop(),
 		services: []namedService{
 			{name: "first", service: newService("first")},
@@ -134,7 +134,7 @@ func TestRunStopsAllServicesAfterRunError(t *testing.T) {
 	wantErr := errors.New("run failed")
 	stopped := make(chan string, 2)
 	application := &App{
-		checkWorkflows: func(context.Context) (bool, error) { return false, nil },
+		checkWorkflows: func(context.Context, int) (bool, error) { return false, nil },
 		logger:         zap.NewNop(),
 		services: []namedService{
 			{
@@ -179,7 +179,7 @@ func TestCatalogWaitBeforeStartingServices(t *testing.T) {
 			var calls int
 			started := make(chan struct{}, 1)
 			app := App{logger: zap.NewNop(), shutdownTimeout: time.Second,
-				checkWorkflows: func(context.Context) (bool, error) {
+				checkWorkflows: func(context.Context, int) (bool, error) {
 					calls++
 					if calls == 1 {
 						return true, errors.New("temporary outage")

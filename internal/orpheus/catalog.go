@@ -36,7 +36,7 @@ func (h catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 
 // CheckWorkflows reports every invalid selection. Retry only when all failures
 // are transient. A bad configuration must not wait for a restart indefinitely.
-func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, workflows []Selection) (retry bool, err error) {
+func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, attempt int, workflows []Selection) (retry bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := *c.api
@@ -59,10 +59,12 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, work
 		}
 		entry.sources = append(entry.sources, w.ID)
 	}
-	// Keep the work and diagnostics ordered while bounding load on the core.
+	// Rotate the first batch on retries so stalled lookups cannot starve
+	// later workflows. Report results in the original definition order.
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
-	for _, entry := range checks {
+	for i := range checks {
+		entry := checks[(i+attempt*cap(slots))%len(checks)]
 		if ctx.Err() != nil {
 			break
 		}
