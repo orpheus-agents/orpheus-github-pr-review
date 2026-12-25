@@ -73,9 +73,12 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 			if ctx.Err() == nil {
 				// Reserve time for queued work even if another pair has already
 				// failed permanently and there will be no next pass.
-				batches := 1 + (len(checks)-1-i)/cap(slots)
-				pairCtx, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(batches))
-				defer stop()
+				pairCtx := ctx
+				if batches := 1 + (len(checks)-1-i)/cap(slots); attempt == 0 && batches > 1 {
+					var stop context.CancelFunc
+					pairCtx, stop = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(batches))
+					defer stop()
+				}
 				entry.err = client.ValidateProfileTemplate(pairCtx, entry.profile, entry.template)
 			}
 		})

@@ -218,10 +218,17 @@ func TestCatalogUntrustedCertificate(t *testing.T) {
 type delayedCatalog struct{}
 
 func (delayedCatalog) Do(r *http.Request) (*http.Response, error) {
+	delay := 200 * time.Millisecond
+	switch r.URL.Query().Get("name") {
+	case "slow":
+		delay = 300 * time.Millisecond
+	case "fast":
+		delay = 50 * time.Millisecond
+	}
 	select {
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(delay):
 	}
 	name := r.URL.Query().Get("name")
 	return catalogBody(fmt.Sprintf(`{"items":[{"name":%q,"active":true,"account_active":true,"harness":"codex","harnesses":["codex"]}],"next_cursor":null,"prev_cursor":null}`, name)).Do(r)
@@ -306,11 +313,32 @@ func TestCatalogReservesTimeForQueuedWorkflows(t *testing.T) {
 	}
 	workflows = append(workflows, Selection{ID: "last", Profile: "missing", SandboxTemplate: "base"})
 	synctest.Test(t, func(t *testing.T) {
-		for attempt := range 2 {
-			retry, err := c.CheckWorkflows(t.Context(), time.Second, attempt, workflows)
+		{
+			retry, err := c.CheckWorkflows(t.Context(), time.Second, 0, workflows)
 			if retry || err == nil || strings.Count(err.Error(), "profile_not_found") != 2 {
 				t.Fatal(retry, err)
 			}
+		}
+	})
+}
+
+func TestCatalogRetryUsesFullDeadline(t *testing.T) {
+	c := catalogClient(t, 200)
+	c.api.Client = delayedCatalog{}
+	var workflows []Selection
+	for i := range 6 {
+		profile := "fast"
+		if i%2 == 0 {
+			profile = "slow"
+		}
+		workflows = append(workflows, Selection{ID: fmt.Sprint(i), Profile: profile, SandboxTemplate: fmt.Sprint(i)})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		if retry, err := c.CheckWorkflows(t.Context(), 900*time.Millisecond, 0, workflows); err == nil || !retry {
+			t.Fatal(retry, err)
+		}
+		if retry, err := c.CheckWorkflows(t.Context(), 900*time.Millisecond, 1, workflows); err != nil || retry {
+			t.Fatal(retry, err)
 		}
 	})
 }
