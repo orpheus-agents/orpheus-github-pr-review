@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	api "github.com/orpheus-agents/orpheus/client"
@@ -44,7 +45,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 	type pair struct{ profile, template string }
 	type check struct {
 		pair
-		err error
+		reason string
 	}
 	byPair := make(map[pair]*check)
 	var checks []*check
@@ -60,6 +61,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 	// Rotate the first batch on retries so stalled lookups cannot starve
 	// later workflows. Report results in the original definition order.
 	deadline, _ := ctx.Deadline()
+	var permanent atomic.Bool
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for i := range checks {
@@ -71,34 +73,37 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 		wg.Go(func() {
 			defer func() { <-slots }()
 			if ctx.Err() == nil {
-				// Reserve time for queued work even if another pair has already
-				// failed permanently and there will be no next pass.
+				// After a permanent failure this slot may be the only one
+				// still making progress. Share its time with all remaining pairs.
 				pairCtx := ctx
-				if batches := 1 + (len(checks)-1-i)/cap(slots); attempt == 0 && batches > 1 {
+				if remaining := len(checks) - i; permanent.Load() && remaining > 1 {
 					var stop context.CancelFunc
-					pairCtx, stop = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(batches))
+					pairCtx, stop = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
 					defer stop()
 				}
-				entry.err = client.ValidateProfileTemplate(pairCtx, entry.profile, entry.template)
+				if err := client.ValidateProfileTemplate(pairCtx, entry.profile, entry.template); err != nil {
+					reason, retry := catalogFailure(err)
+					entry.reason = reason
+					if !retry {
+						permanent.Store(true)
+					}
+				}
 			}
 		})
 	}
 	wg.Wait()
 	var failures []error
-	permanent := false
 	for _, w := range workflows {
 		entry := byPair[pair{w.Profile, w.SandboxTemplate}]
-		if entry.err == nil {
+		if entry.reason == "" {
 			continue
 		}
-		reason, temporary := catalogFailure(entry.err)
-		permanent = permanent || !temporary
-		failures = append(failures, fmt.Errorf("workflow %q: base: profile %q, template %q: %s", w.ID, entry.profile, entry.template, reason))
+		failures = append(failures, fmt.Errorf("workflow %q: base: profile %q, template %q: %s", w.ID, entry.profile, entry.template, entry.reason))
 	}
 	if ctx.Err() != nil {
 		failures = append(failures, ctx.Err())
 	}
-	return len(failures) > 0 && !permanent, errors.Join(failures...)
+	return len(failures) > 0 && !permanent.Load(), errors.Join(failures...)
 }
 
 // Catalog bodies and transport errors can include sensitive data.

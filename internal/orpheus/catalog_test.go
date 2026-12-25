@@ -313,8 +313,8 @@ func TestCatalogReservesTimeForQueuedWorkflows(t *testing.T) {
 	}
 	workflows = append(workflows, Selection{ID: "last", Profile: "missing", SandboxTemplate: "base"})
 	synctest.Test(t, func(t *testing.T) {
-		{
-			retry, err := c.CheckWorkflows(t.Context(), time.Second, 0, workflows)
+		for attempt := range 6 {
+			retry, err := c.CheckWorkflows(t.Context(), time.Second, attempt, workflows)
 			if retry || err == nil || strings.Count(err.Error(), "profile_not_found") != 2 {
 				t.Fatal(retry, err)
 			}
@@ -334,11 +334,10 @@ func TestCatalogRetryUsesFullDeadline(t *testing.T) {
 		workflows = append(workflows, Selection{ID: fmt.Sprint(i), Profile: profile, SandboxTemplate: fmt.Sprint(i)})
 	}
 	synctest.Test(t, func(t *testing.T) {
-		if retry, err := c.CheckWorkflows(t.Context(), 900*time.Millisecond, 0, workflows); err == nil || !retry {
-			t.Fatal(retry, err)
-		}
-		if retry, err := c.CheckWorkflows(t.Context(), 900*time.Millisecond, 1, workflows); err != nil || retry {
-			t.Fatal(retry, err)
+		for attempt := range 3 {
+			if retry, err := c.CheckWorkflows(t.Context(), 900*time.Millisecond, attempt, workflows); err != nil || retry {
+				t.Fatal(retry, err)
+			}
 		}
 	})
 }
