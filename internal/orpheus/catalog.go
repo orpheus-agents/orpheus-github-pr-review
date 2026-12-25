@@ -59,6 +59,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 	}
 	// Rotate the first batch on retries so stalled lookups cannot starve
 	// later workflows. Report results in the original definition order.
+	deadline, _ := ctx.Deadline()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for i := range checks {
@@ -70,7 +71,12 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 		wg.Go(func() {
 			defer func() { <-slots }()
 			if ctx.Err() == nil {
-				entry.err = client.ValidateProfileTemplate(ctx, entry.profile, entry.template)
+				// Reserve time for queued work even if another pair has already
+				// failed permanently and there will be no next pass.
+				batches := 1 + (len(checks)-1-i)/cap(slots)
+				pairCtx, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(batches))
+				defer stop()
+				entry.err = client.ValidateProfileTemplate(pairCtx, entry.profile, entry.template)
 			}
 		})
 	}

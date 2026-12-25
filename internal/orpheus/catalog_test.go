@@ -290,27 +290,27 @@ func TestCatalogLimitsDecompressedChunkedResponse(t *testing.T) {
 type partiallyStalledCatalog struct{}
 
 func (partiallyStalledCatalog) Do(r *http.Request) (*http.Response, error) {
-	if r.URL.Query().Get("name") == "missing" {
+	if strings.HasPrefix(r.URL.Query().Get("name"), "missing") {
 		return catalogBody(`{"items":[],"next_cursor":null,"prev_cursor":null}`).Do(r)
 	}
 	<-r.Context().Done()
 	return nil, r.Context().Err()
 }
 
-func TestCatalogRetriesReachQueuedWorkflows(t *testing.T) {
+func TestCatalogReservesTimeForQueuedWorkflows(t *testing.T) {
 	c := catalogClient(t, 200)
 	c.api.Client = partiallyStalledCatalog{}
-	var workflows []Selection
+	workflows := []Selection{{ID: "first", Profile: "missing-first", SandboxTemplate: "base"}}
 	for i := range 4 {
 		workflows = append(workflows, Selection{ID: fmt.Sprint(i), Profile: fmt.Sprint(i), SandboxTemplate: "base"})
 	}
 	workflows = append(workflows, Selection{ID: "last", Profile: "missing", SandboxTemplate: "base"})
 	synctest.Test(t, func(t *testing.T) {
-		if retry, err := c.CheckWorkflows(t.Context(), time.Second, 0, workflows); !retry || err == nil {
-			t.Fatal(retry, err)
-		}
-		if retry, err := c.CheckWorkflows(t.Context(), time.Second, 1, workflows); retry || err == nil || !strings.Contains(err.Error(), `workflow "last": base: profile "missing", template "base": profile_not_found`) {
-			t.Fatal(retry, err)
+		for attempt := range 2 {
+			retry, err := c.CheckWorkflows(t.Context(), time.Second, attempt, workflows)
+			if retry || err == nil || strings.Count(err.Error(), "profile_not_found") != 2 {
+				t.Fatal(retry, err)
+			}
 		}
 	})
 }
