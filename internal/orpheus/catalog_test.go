@@ -68,13 +68,11 @@ func TestWorkflowCatalog(t *testing.T) {
 	if retry || err == nil {
 		t.Fatal(retry, err)
 	}
-	for _, part := range []string{`workflow "first": base: profile "kimi", template "base": incompatible_harness (profile requires opencode)`, `workflow "second": base: profile "disabled", template "both": account_inactive`, `workflow "duplicate": base: profile "kimi"`} {
-		if !strings.Contains(err.Error(), part) {
-			t.Errorf("missing %s in %v", part, err)
-		}
-	}
-	if strings.Count(err.Error(), "workflow ") != 3 {
-		t.Fatal(err)
+	want := `workflow "first": base: profile "kimi", template "base": incompatible_harness (profile requires opencode)
+workflow "second": base: profile "disabled", template "both": account_inactive
+workflow "duplicate": base: profile "kimi", template "base": incompatible_harness (profile requires opencode)`
+	if err.Error() != want {
+		t.Fatalf("expected diagnostics in workflow order, got %v", err)
 	}
 	for _, tc := range []struct{ profile, template, code string }{
 		{"missing", "both", "profile_not_found"}, {"inactive", "both", "profile_inactive"}, {"default", "missing", "template_not_found"}, {"default", "retired", "template_inactive"},

@@ -44,8 +44,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 	type pair struct{ profile, template string }
 	type check struct {
 		pair
-		sources []string
-		err     error
+		err error
 	}
 	byPair := make(map[pair]*check)
 	var checks []*check
@@ -57,7 +56,6 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 			byPair[key] = entry
 			checks = append(checks, entry)
 		}
-		entry.sources = append(entry.sources, w.ID)
 	}
 	// Rotate the first batch on retries so stalled lookups cannot starve
 	// later workflows. Report results in the original definition order.
@@ -79,15 +77,14 @@ func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, atte
 	wg.Wait()
 	var failures []error
 	permanent := false
-	for _, entry := range checks {
+	for _, w := range workflows {
+		entry := byPair[pair{w.Profile, w.SandboxTemplate}]
 		if entry.err == nil {
 			continue
 		}
 		reason, temporary := catalogFailure(entry.err)
 		permanent = permanent || !temporary
-		for _, source := range entry.sources {
-			failures = append(failures, fmt.Errorf("workflow %q: base: profile %q, template %q: %s", source, entry.profile, entry.template, reason))
-		}
+		failures = append(failures, fmt.Errorf("workflow %q: base: profile %q, template %q: %s", w.ID, entry.profile, entry.template, reason))
 	}
 	if ctx.Err() != nil {
 		failures = append(failures, ctx.Err())
