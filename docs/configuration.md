@@ -18,10 +18,23 @@ Set the connector environment:
 | `MAX_CONCURRENT_REVIEWS` | Maximum number of active reviews. Defaults to 4. |
 
 Run one connector process per Orpheus instance and reviewer identity.
-Upgrade Orpheus to v0.27.0 or later before updating the connector. If the core
+Upgrade Orpheus to v0.28.0 or later before updating the connector. If the core
 still uses `[services.*]` in TOML, follow the
 [service migration guide](https://github.com/orpheus-agents/orpheus/blob/v0.27.0/docs/services.md#upgrading).
 The API and worker reject those sections at startup.
+
+Before watching for reviews or recovering existing work, the connector checks
+every workflow, including repository-specific rules. The profile, its account and the
+sandbox template must be active. The template must support the profile's harness.
+Each distinct pair is checked once per pass, with up to four concurrent requests
+and a 1 MiB limit per decoded catalog response. HTTP_TIMEOUT_SECONDS bounds the
+entire pass. Retries rotate the starting batch. After a permanent error,
+the remaining checks share the time left to collect more diagnostics. Increase it for large workflow sets.
+The connector reports all confirmed invalid selections together and exits
+with status 1. A timed-out lookup cannot establish compatibility. Check the
+reported workflow again after the catalog recovers.
+During a temporary outage it retries after five seconds. SIGTERM interrupts
+the wait.
 
 Active review recovery excludes agent instructions, hook settings and final
 messages from each session list page. It reads each latest run separately.

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/orpheus-agents/orpheus-github-pr-review/internal/config"
+	"github.com/orpheus-agents/orpheus-github-pr-review/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-github-pr-review/internal/review"
 	"go.yaml.in/yaml/v3"
 )
@@ -99,6 +100,16 @@ func Load(directory string, maxBytes int) (Set, error) {
 		return Set{}, errors.New("load workflows: at least one Markdown workflow is required")
 	}
 	return set, nil
+}
+
+// Selections includes the default and every scoped definition, even when
+// the connector has not discovered any matching reviews yet.
+func (s Set) Selections() []orpheus.Selection {
+	selections := make([]orpheus.Selection, 0, len(s.definitions))
+	for _, d := range s.definitions {
+		selections = append(selections, orpheus.Selection{ID: d.ID, Profile: d.Profile, SandboxTemplate: d.SandboxTemplate})
+	}
+	return selections
 }
 
 func (s Set) Select(repositoryName string) (Definition, bool) {

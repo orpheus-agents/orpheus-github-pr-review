@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/bluekeyes/go-gitdiff v0.9.0
 	github.com/google/uuid v1.6.0
-	github.com/orpheus-agents/orpheus v0.27.0
+	github.com/orpheus-agents/orpheus v0.28.0
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/zap v1.28.0

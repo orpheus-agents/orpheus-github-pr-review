@@ -19,8 +19,21 @@ import (
 
 type startupTransport struct{}
 
-func (startupTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("unauthorized"))}, nil
+func (startupTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var item string
+	switch r.URL.Path {
+	case "/api/v1/profiles":
+		item = `{"name":"test-profile","active":true,"account_active":true,"harness":"codex"}`
+	case "/api/v1/templates":
+		item = `{"name":"test-template","active":true,"harnesses":["codex"]}`
+		if os.Getenv("ORPHEUS_STARTUP_REJECT") == "1" {
+			item = `{"name":"test-template","active":true,"harnesses":["opencode"]}`
+		}
+	default:
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("unauthorized"))}, nil
+	}
+	body := `{"items":[` + item + `],"next_cursor":null,"prev_cursor":null}`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
 func TestStartupProcess(t *testing.T) {
@@ -60,6 +73,12 @@ func TestFailuresEmitJSONAndExitOne(t *testing.T) {
 			errorText:  "read config:",
 		},
 		{
+			name:      "invalid catalog port",
+			env:       []string{"ORPHEUS_BASE_URL=https://core.example:65536", "GITHUB_TOKEN=test-token"},
+			msg:       "failed to load configuration",
+			errorText: "ORPHEUS_BASE_URL must use a valid TCP port",
+		},
+		{
 			name:      "invalid logger configuration",
 			env:       []string{"LOG_LEVEL=invalid"},
 			msg:       "failed to initialize application",
@@ -73,8 +92,15 @@ func TestFailuresEmitJSONAndExitOne(t *testing.T) {
 			errorText: "workflows",
 		},
 		{
+			name:      "incompatible workflow",
+			env:       []string{"ORPHEUS_STARTUP_REJECT=1"},
+			msg:       "application failed",
+			errorText: `workflow "test-review": base: profile "test-profile", template "test-template": incompatible_harness`,
+			workflows: true,
+		},
+		{
 			name:      "runtime failure",
-			env:       []string{"LOG_LEVEL=debug"},
+			env:       []string{"LOG_LEVEL=debug", "ORPHEUS_WEB_BASE_URL=https://web.example.com:"},
 			msg:       "application failed",
 			errorText: "resolve authenticated GitHub reviewer:",
 			workflows: true,
